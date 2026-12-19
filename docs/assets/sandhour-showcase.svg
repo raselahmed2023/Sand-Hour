@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 210" width="920" height="210" role="img" aria-label="Sand Hour animated feature showcase">
+  <defs>
+    <style>
+      .card-title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 10px; font-weight: 700; letter-spacing: 1.6px; fill: #B3A79F; }
+      .big-num { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 24px; font-weight: 800; fill: #F4EDE8; }
+      .body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12px; fill: #B3A79F; }
+      .accent { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 12px; font-weight: 700; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 26px; font-weight: 800; fill: #F4EDE8; }
+    </style>
+  </defs>
+
+  <!-- Card 1: Mindful Balance & Goal Ring -->
+  <rect x="4" y="8" width="292" height="194" rx="20" fill="#1B1817" stroke="#423A35" stroke-width="1"/>
+  <text x="24" y="34" class="card-title">MINDFUL BALANCE</text>
+  <circle cx="72" cy="108" r="36" fill="none" stroke="#332D29" stroke-width="8"/>
+  <circle cx="72" cy="108" r="36" fill="none" stroke="#E07A5F" stroke-width="8" stroke-linecap="round"
+          stroke-dasharray="168 226" transform="rotate(-90 72 108)">
+    <animate attributeName="stroke-dasharray" values="150 226;176 226;150 226" dur="5s" repeatCount="indefinite"/>
+  </circle>
+  <text x="72" y="113" text-anchor="middle" class="accent" fill="#F4EDE8">74%</text>
+  <text x="128" y="92" class="big-num">2h 56m</text>
+  <text x="128" y="112" class="body">of 4h goal · 28 pickups</text>
+  <rect x="128" y="126" width="134" height="26" rx="13" fill="#223A2E" stroke="#81B29A" stroke-opacity="0.4"/>
+  <circle cx="143" cy="139" r="3.5" fill="#81B29A"/>
+  <text x="154" y="143" class="accent" fill="#81B29A">Mindful · 78/100</text>
+  <text x="24" y="182" class="body">6 tiers: Grounded → Overloaded</text>
+
+  <!-- Card 2: Take a Breath Mindful Pause -->
+  <rect x="314" y="8" width="292" height="194" rx="20" fill="#1B1817" stroke="#423A35" stroke-width="1"/>
+  <text x="334" y="34" class="card-title">TAKE A BREATH OVERLAY</text>
+  <circle cx="384" cy="108" r="38" fill="#E8C59A" fill-opacity="0.12">
+    <animate attributeName="r" values="24;40;24" dur="6s" repeatCount="indefinite"/>
+  </circle>
+  <circle cx="384" cy="108" r="34" fill="none" stroke="#332D29" stroke-width="6"/>
+  <circle cx="384" cy="108" r="34" fill="none" stroke="#E07A5F" stroke-width="6" stroke-linecap="round"
+          stroke-dasharray="120 214" transform="rotate(-90 384 108)">
+    <animateTransform attributeName="transform" type="rotate" from="-90 384 108" to="270 384 108" dur="6s" repeatCount="indefinite"/>
+  </circle>
+  <circle cx="384" cy="108" r="14" fill="#282320"/>
+  <text x="440" y="92" class="accent" fill="#E8C59A" font-size="15">Breathe First</text>
+  <text x="440" y="112" class="body">Pause before scrolling</text>
+  <rect x="440" y="124" width="144" height="24" rx="12" fill="#E07A5F"/>
+  <text x="512" y="140" text-anchor="middle" class="accent" fill="#121010">Close &amp; Return Home</text>
+  <text x="334" y="182" class="body">+ Draggable Floating Timer Pill</text>
+
+  <!-- Card 3: Focus Flip Clock & Offline Prayer -->
+  <rect x="624" y="8" width="292" height="194" rx="20" fill="#1B1817" stroke="#423A35" stroke-width="1"/>
+  <text x="644" y="34" class="card-title">FOCUS &amp; OFFLINE PRAYER</text>
+  <rect x="644" y="58" width="44" height="54" rx="8" fill="#282320" stroke="#423A35"/>
+  <text x="666" y="94" text-anchor="middle" class="mono">25</text>
+  <text x="698" y="92" text-anchor="middle" class="mono" fill="#E07A5F">
+    :
+    <animate attributeName="opacity" values="1;0.25;1" dur="1.4s" repeatCount="indefinite"/>
+  </text>
+  <rect x="708" y="58" width="44" height="54" rx="8" fill="#282320" stroke="#423A35"/>
+  <text x="730" y="94" text-anchor="middle" class="mono">00</text>
+  <text x="768" y="80" class="accent" fill="#E07A5F">Pomodoro #3</text>
+  <text x="768" y="99" class="body">3D FlipDigit Clock</text>
+  <rect x="644" y="128" width="252" height="32" rx="12" fill="#4A3B28" fill-opacity="0.45"/>
+  <text x="658" y="148" class="accent" fill="#E8C59A">Next: Asr · 3:41 PM (in 1h 14m)</text>
+  <text x="644" y="182" class="body">Astronomical math · zero network</text>
+</svg>

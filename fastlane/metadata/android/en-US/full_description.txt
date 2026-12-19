@@ -1,0 +1,9 @@
+Sand Hour helps you build calmer, more intentional digital habits while keeping 100% of your data offline on your device. No accounts, no analytics SDKs, and zero internet access.
+
+Features:
+- Home & Statistics: Daily screen time, 7-day trend chart, phone unlock/pickup counter, longest phone-free break, 6-tier Mindful Balance score (Grounded to Overloaded), and a chronological daily session timeline.
+- Goals & App Limits: Configurable daily goal ring, per-app limits with 50% / 80% / 100% alerts, local Screen-Time Diet challenges, and optional Mindful Pause ("Take a Breath") overlay + draggable Floating Timer Pill.
+- Focus Pomodoro: 3D flip-clock Pomodoro timer (25m focus, 5m/15m breaks) and ambient clock.
+- Life, Habits & Offline Prayer Times: Streak-tracked habits, 5 daily prayers with 100% offline astronomical prayer time calculation (Karachi, MWL, ISNA, Umm al-Qura, Egyptian + Hanafi/Shafi Asr), optional Wakt reminders, 1-line daily mood check-in with screen-time correlation insights, Bedtime Wind-Down mode, and scheduled To-Do reminders.
+- Home Screen Widgets: 3 Jetpack Glance widgets for Screen Time & Balance, Habits & Prayer check-offs, and 1-Tap Focus launch.
+- Backup & Export: 1-tap JSON backup/restore with validation and CSV stats export using Android Storage Access Framework.

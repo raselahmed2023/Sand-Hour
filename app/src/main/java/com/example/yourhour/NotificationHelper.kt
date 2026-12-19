@@ -2,7 +2,9 @@ package com.example.yourhour
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import androidx.core.app.NotificationCompat
 
 object NotificationHelper {
@@ -12,6 +14,10 @@ object NotificationHelper {
     const val FOCUS_CHANNEL_ID = "yourhour_focus"
     const val SERVICE_STATUS_CHANNEL_ID = "vacation_service_status"
     const val ALERTS_CHANNEL_ID = "vacation_notice"
+    const val PRAYER_CHANNEL_ID = "yourhour_prayers"
+    const val BEDTIME_CHANNEL_ID = "yourhour_bedtime"
+
+    const val EXTRA_OPEN_TOMORROW_TOP3 = "open_tomorrow_top3"
 
     private const val PREF_NAME = "notif_shown_prefs"
 
@@ -35,7 +41,7 @@ object NotificationHelper {
             channelId = LIMITS_CHANNEL_ID,
             name = "App Limits",
             importance = NotificationManager.IMPORTANCE_HIGH,
-            descriptionText = "YourHour per-app limit alerts"
+            descriptionText = "Sand Hour per-app limit alerts"
         )
     }
 
@@ -45,7 +51,7 @@ object NotificationHelper {
             channelId = REMINDERS_CHANNEL_ID,
             name = "Task Reminders",
             importance = NotificationManager.IMPORTANCE_HIGH,
-            descriptionText = "YourHour scheduled task reminders"
+            descriptionText = "Sand Hour scheduled task reminders"
         )
     }
 
@@ -57,6 +63,53 @@ object NotificationHelper {
             importance = NotificationManager.IMPORTANCE_HIGH,
             descriptionText = "Pomodoro work and break completion alerts"
         )
+    }
+
+    fun createPrayerChannel(context: Context) {
+        ensureChannel(
+            context = context,
+            channelId = PRAYER_CHANNEL_ID,
+            name = "Prayer Wakt Reminders",
+            importance = NotificationManager.IMPORTANCE_DEFAULT,
+            descriptionText = "Gentle offline notifications for daily prayer times"
+        )
+    }
+
+    fun createBedtimeChannel(context: Context) {
+        ensureChannel(
+            context = context,
+            channelId = BEDTIME_CHANNEL_ID,
+            name = "Bedtime Wind-Down",
+            importance = NotificationManager.IMPORTANCE_DEFAULT,
+            descriptionText = "Evening reminder to unwind and plan tomorrow's Top 3 To-Dos"
+        )
+    }
+
+    fun sendBedtimeWindDownNotification(context: Context) {
+        if (!PermissionUtils.hasNotificationPermission(context)) return
+        createBedtimeChannel(context)
+
+        val tapIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_OPEN_TOMORROW_TOP3, true)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            3001,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, BEDTIME_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle("🌙 Bedtime Wind-Down")
+            .setContentText("Rest your eyes and tap to jot down tomorrow's Top 3 To-Dos.")
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+            .build()
+
+        context.getSystemService(NotificationManager::class.java)?.notify(3001, notification)
     }
 
     fun sendLimitAlert(
@@ -81,7 +134,7 @@ object NotificationHelper {
 
         val notification = NotificationCompat.Builder(context, LIMITS_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
-            .setContentTitle("YourHour App Limit")
+            .setContentTitle("Sand Hour App Limit")
             .setContentText(message)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)

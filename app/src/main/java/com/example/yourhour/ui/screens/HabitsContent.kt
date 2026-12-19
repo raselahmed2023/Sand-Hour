@@ -29,8 +29,11 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.yourhour.CustomHabit
+import com.example.yourhour.PrayerTimesCalculator
+import com.example.yourhour.PrayerUiState
 import com.example.yourhour.R
 import com.example.yourhour.ui.theme.CalmSage
+import com.example.yourhour.ui.theme.WarmSand
 import java.time.LocalDate
 import java.time.format.TextStyle as DateTextStyle
 import java.util.Locale
@@ -40,6 +43,7 @@ fun HabitsContent(
     morningHabits: List<CustomHabit>,
     customHabits: List<CustomHabit>,
     prayers: List<String>,
+    prayerUiState: PrayerUiState,
     doneStates: Map<String, Boolean>,
     streaks: Map<String, Int>,
     currentDate: LocalDate,
@@ -48,6 +52,7 @@ fun HabitsContent(
     onShowAddDialog: (Boolean) -> Unit,
     onToggleHabit: (String) -> Unit,
     onTogglePrayer: (String) -> Unit,
+    onOpenPrayerSettings: () -> Unit,
     onAddCustomHabit: (emoji: String, name: String) -> Unit,
     onDeleteCustomHabit: (String) -> Unit
 ) {
@@ -194,13 +199,20 @@ fun HabitsContent(
                     ) {
                         prayers.forEach { prayer ->
                             val isDone = doneStates["prayer_$prayer"] == true
+                            val prayerTime = prayerUiState.schedule?.timesByName?.get(prayer)
+                            val isNext = prayerUiState.nextPrayer?.prayerName == prayer &&
+                                prayerUiState.nextPrayer?.isTomorrow == false
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 IconButton(
                                     onClick = { onTogglePrayer(prayer) },
                                     modifier = Modifier
                                         .size(48.dp)
                                         .background(
-                                            color = if (isDone) primaryAccent.copy(alpha = 0.25f) else trackColor,
+                                            color = when {
+                                                isDone -> primaryAccent.copy(alpha = 0.25f)
+                                                isNext -> WarmSand.copy(alpha = 0.16f)
+                                                else -> trackColor
+                                            },
                                             shape = CircleShape
                                         )
                                 ) {
@@ -210,10 +222,56 @@ fun HabitsContent(
                                 Text(
                                     text = prayer,
                                     fontSize = 10.sp,
-                                    color = if (isDone) primaryAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontWeight = if (isDone) FontWeight.Bold else FontWeight.Normal
+                                    color = when {
+                                        isDone -> primaryAccent
+                                        isNext -> WarmSand
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    fontWeight = if (isDone || isNext) FontWeight.Bold else FontWeight.Normal
+                                )
+                                if (prayerTime != null) {
+                                    Text(
+                                        text = PrayerTimesCalculator.formatCompactTime(prayerTime),
+                                        fontSize = 9.sp,
+                                        color = if (isNext) WarmSand else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    prayerUiState.nextPrayer?.let { next ->
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(WarmSand.copy(alpha = 0.12f))
+                                .clickable { onOpenPrayerSettings() }
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Next: ${next.prayerName} · ${next.formattedTime()} (in ${next.formattedCountdown()})",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = WarmSand
+                                )
+                                val madhab = if (prayerUiState.hanafiAsr) "Hanafi" else "Shafi"
+                                Text(
+                                    text = "${prayerUiState.cityName} · ${prayerUiState.methodName} · $madhab",
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            Text(
+                                text = "City",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = primaryAccent
+                            )
                         }
                     }
                 }

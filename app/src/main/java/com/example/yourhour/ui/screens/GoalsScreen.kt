@@ -29,10 +29,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.yourhour.AppSettingsState
 import com.example.yourhour.AppUsageInfo
+import com.example.yourhour.ChallengeDayStatus
+import com.example.yourhour.ChallengeUiItem
 import com.example.yourhour.R
 import com.example.yourhour.TimeMath
 import com.example.yourhour.ui.components.AppIconAvatar
+import com.example.yourhour.ui.theme.CalmSage
 import com.example.yourhour.ui.theme.CozyWarning
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
@@ -45,11 +49,19 @@ fun GoalsScreen(
     savedGoalHours: Long,
     draftGoalHours: Long,
     appLimits: Map<String, Long>,
+    challenges: List<ChallengeUiItem>,
+    appSettings: AppSettingsState,
+    hasOverlayPermission: Boolean,
     listState: LazyListState,
     onDraftGoalChange: (Long) -> Unit,
     onSaveGoal: () -> Unit,
     onSaveAppLimit: (packageName: String, appName: String, minutes: Long) -> Unit,
-    onClearAppLimit: (packageName: String, appName: String) -> Unit
+    onClearAppLimit: (packageName: String, appName: String) -> Unit,
+    onToggleChallenge: (String) -> Unit,
+    onCheckInChallenge: (String) -> Unit,
+    onToggleMindfulPause: (Boolean) -> Unit,
+    onToggleFloatingPill: (Boolean) -> Unit,
+    onRequestOverlayPermission: () -> Unit
 ) {
     val bg = MaterialTheme.colorScheme.background
     val cardBg = MaterialTheme.colorScheme.surfaceContainerLow
@@ -66,6 +78,9 @@ fun GoalsScreen(
         animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing),
         label = "goalArcSweep"
     )
+
+    var showChallenges by remember { mutableStateOf(true) }
+    val activeChallengesCount = challenges.count { it.state.isActive }
 
     Scaffold(
         topBar = {
@@ -256,6 +271,75 @@ fun GoalsScreen(
                         }
                     }
                 }
+            }
+
+            item(key = "challenges_header") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.goals_challenges),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (activeChallengesCount > 0) {
+                                "$activeChallengesCount active screen-time diet(s)"
+                            } else {
+                                stringResource(R.string.goals_challenges_subtitle)
+                            },
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        text = if (showChallenges) "Hide" else "Show (${challenges.size})",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = primaryAccent,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showChallenges = !showChallenges }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            if (showChallenges) {
+                items(challenges, key = { "challenge_${it.definition.id}" }) { item ->
+                    Box(modifier = Modifier.animateItem()) {
+                        ChallengeCard(
+                            item = item,
+                            cardBg = cardBg,
+                            primaryAccent = primaryAccent,
+                            secondaryAccent = secondaryAccent,
+                            sageColor = CalmSage,
+                            dangerColor = dangerRed,
+                            onToggle = { onToggleChallenge(item.definition.id) },
+                            onCheckIn = { onCheckInChallenge(item.definition.id) }
+                        )
+                    }
+                }
+            }
+
+            item(key = "overlay_controls_card") {
+                OverlayControlsCard(
+                    appSettings = appSettings,
+                    hasOverlayPermission = hasOverlayPermission,
+                    cardBg = cardBg,
+                    primaryAccent = primaryAccent,
+                    secondaryAccent = secondaryAccent,
+                    warnColor = warnOrange,
+                    onToggleMindfulPause = onToggleMindfulPause,
+                    onToggleFloatingPill = onToggleFloatingPill,
+                    onRequestOverlayPermission = onRequestOverlayPermission
+                )
             }
 
             item(key = "app_limits_header") {
@@ -522,5 +606,278 @@ private fun AppLimitRow(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun ChallengeCard(
+    item: ChallengeUiItem,
+    cardBg: Color,
+    primaryAccent: Color,
+    secondaryAccent: Color,
+    sageColor: Color,
+    dangerColor: Color,
+    onToggle: () -> Unit,
+    onCheckIn: () -> Unit
+) {
+    val def = item.definition
+    val st = item.state
+    val statusColor = when (st.todayStatus) {
+        ChallengeDayStatus.PASSED_TODAY -> sageColor
+        ChallengeDayStatus.ON_TRACK -> secondaryAccent
+        ChallengeDayStatus.MISSED_TODAY -> dangerColor
+        ChallengeDayStatus.IDLE -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val progress = if (def.targetDays > 0) {
+        (st.currentStreak.coerceAtMost(def.targetDays).toFloat() / def.targetDays).coerceIn(0f, 1f)
+    } else 0f
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress,
+        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+        label = "challengeProgress_${def.id}"
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(15.dp))
+            .background(if (st.isActive) statusColor.copy(alpha = 0.08f) else cardBg)
+            .border(
+                width = 1.dp,
+                color = if (st.isActive) statusColor.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                shape = RoundedCornerShape(15.dp)
+            )
+            .padding(14.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(statusColor.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(def.emoji, fontSize = 20.sp)
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = def.title,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = def.description,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(
+                        if (st.isActive) statusColor.copy(alpha = 0.18f) else primaryAccent.copy(alpha = 0.16f)
+                    )
+                    .border(
+                        1.dp,
+                        if (st.isActive) statusColor.copy(alpha = 0.45f) else primaryAccent.copy(alpha = 0.35f),
+                        RoundedCornerShape(18.dp)
+                    )
+                    .clickable { onToggle() }
+                    .padding(horizontal = 11.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = if (st.isActive) "Active" else "Join",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (st.isActive) statusColor else primaryAccent
+                )
+            }
+        }
+
+        if (st.isActive || st.completedCount > 0 || st.bestStreak > 0) {
+            Spacer(modifier = Modifier.height(10.dp))
+            LinearProgressIndicator(
+                progress = { animatedProgress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp)),
+                color = statusColor,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.todayDetail,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = statusColor
+                    )
+                    val meta = buildString {
+                        append("Streak: ${st.currentStreak}/${def.targetDays}d")
+                        if (st.bestStreak > 0) append(" · Best: ${st.bestStreak}d")
+                        if (st.completedCount > 0) append(" · Completed: ${st.completedCount}×")
+                    }
+                    Text(
+                        text = meta,
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (st.isActive && def.supportsManualCheckIn && st.todayStatus != ChallengeDayStatus.PASSED_TODAY) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(sageColor.copy(alpha = 0.18f))
+                            .border(1.dp, sageColor.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                            .clickable { onCheckIn() }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = "Check In",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = sageColor
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverlayControlsCard(
+    appSettings: AppSettingsState,
+    hasOverlayPermission: Boolean,
+    cardBg: Color,
+    primaryAccent: Color,
+    secondaryAccent: Color,
+    warnColor: Color,
+    onToggleMindfulPause: (Boolean) -> Unit,
+    onToggleFloatingPill: (Boolean) -> Unit,
+    onRequestOverlayPermission: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = cardBg),
+        shape = RoundedCornerShape(18.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "MINDFUL BOUNDARIES",
+                        fontSize = 10.sp,
+                        letterSpacing = 1.8.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Breathing Pause & Floating Pill",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                if (!hasOverlayPermission) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(warnColor.copy(alpha = 0.16f))
+                            .clickable { onRequestOverlayPermission() }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = "Enable Overlay",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = warnColor
+                        )
+                    }
+                }
+            }
+
+            if (!hasOverlayPermission && (appSettings.mindfulPauseEnabled || appSettings.floatingPillEnabled)) {
+                Text(
+                    text = "Display over other apps isn't granted yet — falling back to gentle notification alerts.",
+                    fontSize = 11.sp,
+                    color = warnColor
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Take a Breath Pause",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Calm breathing ring when a limited app exceeds its limit",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(
+                    checked = appSettings.mindfulPauseEnabled && hasOverlayPermission,
+                    onCheckedChange = onToggleMindfulPause,
+                    colors = SwitchDefaults.colors(checkedTrackColor = primaryAccent)
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Floating Timer Pill",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Draggable session pill (sand → amber → terracotta red)",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(
+                    checked = appSettings.floatingPillEnabled && hasOverlayPermission,
+                    onCheckedChange = onToggleFloatingPill,
+                    colors = SwitchDefaults.colors(checkedTrackColor = secondaryAccent)
+                )
+            }
+        }
     }
 }

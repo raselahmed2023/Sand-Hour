@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">YourHour</string>
+    <string name="app_name">Sand Hour</string>
     <string name="tagline_quote">\"You will never have this day again.\"</string>
 
     <string name="tab_home">Home</string>
@@ -9,7 +9,7 @@
     <string name="tab_focus">Focus</string>
     <string name="tab_life">Life</string>
 
-    <string name="permission_title">Welcome to YourHour</string>
+    <string name="permission_title">Welcome to Sand Hour</string>
     <string name="permission_description">Grant Usage Access in Android Settings to track your daily screen time, enforce app limits, and build mindful habits.</string>
     <string name="permission_cta">Grant Usage Access</string>
 
@@ -26,9 +26,12 @@
     <string name="stats_monthly_avg">Monthly Average</string>
     <string name="stats_this_year">This Year</string>
     <string name="stats_breakdown">Today\'s Breakdown</string>
+    <string name="stats_timeline">Today\'s Timeline</string>
 
     <string name="goals_title">Goals &amp; Limits</string>
     <string name="goals_daily_label">DAILY SCREEN TIME GOAL</string>
+    <string name="goals_challenges">Mindful Challenges</string>
+    <string name="goals_challenges_subtitle">Build steady habits with offline screen-time diets</string>
     <string name="goals_app_limits">App Limits</string>
     <string name="goals_app_limits_subtitle">Set daily limits per app — receive alerts at 50%, 80%, and 100%</string>
 
@@ -44,4 +47,8 @@
     <string name="life_title">Life &amp; Habits</string>
     <string name="life_empty_todos">No tasks yet. Tap + Add Task to schedule a reminder.</string>
     <string name="life_empty_habits">No custom habits yet. Tap + Add Habit to create one.</string>
+
+    <string name="widget_screen_time_desc">Today\'s screen time, daily goal ring, and Mindful Balance tier</string>
+    <string name="widget_habits_prayer_desc">Daily prayer times, next Wakt countdown, and quick prayer check-off</string>
+    <string name="widget_focus_desc">Pomodoro focus session count and 1-tap timer launch</string>
 </resources>

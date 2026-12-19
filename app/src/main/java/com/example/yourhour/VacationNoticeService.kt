@@ -6,12 +6,16 @@ import android.app.NotificationManager
 import android.app.Service
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.example.yourhour.widgets.WidgetSyncHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +27,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
+import java.util.Calendar
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 internal data class GoalAlertMessage(
@@ -55,7 +61,7 @@ internal object ServiceAlertFormatter {
                 title = "Daily goal reached",
                 body = "You've used ${usedHours}h ${usedMin}m against your ${goalHours}h goal. Time to rest."
             )
-            else -> GoalAlertMessage("YourHour Alert", "Screen time check-in")
+            else -> GoalAlertMessage("Sand Hour Alert", "Screen time check-in")
         }
     }
 
@@ -68,9 +74,51 @@ class VacationNoticeService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var monitoringJob: Job? = null
+    private var overlayJob: Job? = null
+    private var collectorsStarted = false
 
     private var continuousActiveMinutes = 0
     private var lastActivityCheckMs = 0L
+    private var unlockReceiverRegistered = false
+
+    @Volatile
+    private var cachedSettings: AppSettingsState = AppSettingsState()
+
+    @Volatile
+    private var cachedLimits: Map<String, Long> = emptyMap()
+
+    @Volatile
+    private var isScreenInteractive: Boolean = true
+
+    @Volatile
+    private var homeReturnGraceUntilMs: Long = 0L
+
+    private val snoozeUntilMap = ConcurrentHashMap<String, Long>()
+    private lateinit var overlayController: OverlayController
+
+    private val userPresentReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_USER_PRESENT -> {
+                    PickupTracker.recordUnlock(context.applicationContext, System.currentTimeMillis())
+                    isScreenInteractive = true
+                    ensureOverlayWatcherState()
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    isScreenInteractive = true
+                    ensureOverlayWatcherState()
+                }
+                Intent.ACTION_SCREEN_OFF -> {
+                    isScreenInteractive = false
+                    overlayJob?.cancel()
+                    overlayJob = null
+                    if (::overlayController.isInitialized) {
+                        overlayController.hideAll()
+                    }
+                }
+            }
+        }
+    }
 
     companion object {
         private const val FOREGROUND_NOTIF_ID = 999
@@ -79,11 +127,217 @@ class VacationNoticeService : Service() {
         private const val BREAK_THRESHOLD_MINUTES = 45
     }
 
+    override fun onCreate() {
+        super.onCreate()
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        isScreenInteractive = pm?.isInteractive ?: true
+        overlayController = OverlayController(
+            context = this,
+            onCloseHome = { _ ->
+                homeReturnGraceUntilMs = System.currentTimeMillis() + 3_000L
+                val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_HOME)
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                runCatching { startActivity(homeIntent) }
+            },
+            onSnoozeFiveMin = { pkg ->
+                snoozeUntilMap[pkg] = System.currentTimeMillis() + OverlayDecisionLogic.SNOOZE_DURATION_MS
+            }
+        )
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         createChannels()
+        registerUnlockReceiverIfNeeded()
         startForeground(FOREGROUND_NOTIF_ID, buildForegroundNotification())
+        startCollectorsIfNeeded()
         startMonitoring()
+        ensureOverlayWatcherState()
         return START_STICKY
+    }
+
+    private fun registerUnlockReceiverIfNeeded() {
+        if (unlockReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        ContextCompat.registerReceiver(
+            this,
+            userPresentReceiver,
+            filter,
+            ContextCompat.RECEIVER_EXPORTED
+        )
+        unlockReceiverRegistered = true
+    }
+
+    private fun startCollectorsIfNeeded() {
+        if (collectorsStarted) return
+        collectorsStarted = true
+        val settingsManager = AppSettingsManager(this)
+        val limitManager = AppLimitManager(this)
+        serviceScope.launch {
+            settingsManager.settingsFlow.collect { state ->
+                cachedSettings = state
+                ensureOverlayWatcherState()
+            }
+        }
+        serviceScope.launch {
+            limitManager.allLimitsFlow.collect { limits ->
+                cachedLimits = limits
+                ensureOverlayWatcherState()
+            }
+        }
+    }
+
+    private fun ensureOverlayWatcherState() {
+        val settings = cachedSettings
+        val wantsOverlay = settings.mindfulPauseEnabled || settings.floatingPillEnabled
+        val canRun = wantsOverlay &&
+            isScreenInteractive &&
+            cachedLimits.isNotEmpty() &&
+            PermissionUtils.hasUsageStatsPermission(this) &&
+            PermissionUtils.hasOverlayPermission(this)
+
+        if (!canRun) {
+            overlayJob?.cancel()
+            overlayJob = null
+            if (::overlayController.isInitialized) {
+                overlayController.hideAll()
+            }
+            return
+        }
+
+        if (overlayJob?.isActive == true) return
+        overlayJob = serviceScope.launch {
+            var activePkg: String? = null
+            var sessionStartMs = 0L
+            var sessionBaseUsedMs = 0L
+            var sessionSyncedAtMs = 0L
+            var lastProbeMs = 0L
+            val pm = packageManager
+
+            while (true) {
+                val now = System.currentTimeMillis()
+                val curSettings = cachedSettings
+                val curLimits = cachedLimits
+
+                if (!isScreenInteractive ||
+                    curLimits.isEmpty() ||
+                    (!curSettings.mindfulPauseEnabled && !curSettings.floatingPillEnabled) ||
+                    !PermissionUtils.hasOverlayPermission(this@VacationNoticeService) ||
+                    !PermissionUtils.hasUsageStatsPermission(this@VacationNoticeService)
+                ) {
+                    overlayController.hideAll()
+                    break
+                }
+
+                val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                if (keyguard?.isKeyguardLocked == true) {
+                    overlayController.hideAll()
+                    activePkg = null
+                    delay(1_500L)
+                    continue
+                }
+
+                val queryStart = if (lastProbeMs == 0L) now - 30 * 60_000L else (lastProbeMs - 400L)
+                val probe = UsageStatsCalculator.probeForegroundApp(
+                    context = this@VacationNoticeService,
+                    startMs = queryStart,
+                    endMs = now,
+                    initialPkg = activePkg,
+                    initialStartMs = sessionStartMs
+                )
+                lastProbeMs = now
+
+                if (probe.screenLockedOrOff) {
+                    activePkg = null
+                    overlayController.hideAll()
+                    delay(1_500L)
+                    continue
+                }
+
+                val nextPkg = probe.packageName
+                if (nextPkg != activePkg) {
+                    activePkg = nextPkg
+                    sessionStartMs = if (probe.sessionStartMs > 0L) probe.sessionStartMs else now
+                    if (nextPkg != null && curLimits.containsKey(nextPkg)) {
+                        val todayMap = UsageStatsCalculator.getTodayUsageMap(this@VacationNoticeService)
+                        sessionBaseUsedMs = todayMap[nextPkg] ?: 0L
+                        sessionSyncedAtMs = now
+                    } else {
+                        sessionBaseUsedMs = 0L
+                        sessionSyncedAtMs = now
+                    }
+                } else if (nextPkg != null && curLimits.containsKey(nextPkg) && now - sessionSyncedAtMs >= 30_000L) {
+                    val todayMap = UsageStatsCalculator.getTodayUsageMap(this@VacationNoticeService)
+                    sessionBaseUsedMs = maxOf(sessionBaseUsedMs, todayMap[nextPkg] ?: 0L)
+                    sessionSyncedAtMs = now
+                }
+
+                val pkg = activePkg
+                val limitMinutes = if (pkg != null) curLimits[pkg] else null
+                val liveUsedMillis = if (pkg != null && limitMinutes != null) {
+                    sessionBaseUsedMs + (now - sessionSyncedAtMs).coerceAtLeast(0L)
+                } else 0L
+
+                val snoozeUntil = if (pkg != null) (snoozeUntilMap[pkg] ?: 0L) else 0L
+                val showPause = pkg != null &&
+                    now >= homeReturnGraceUntilMs &&
+                    OverlayDecisionLogic.shouldShowMindfulPause(
+                        packageName = pkg,
+                        ownPackageName = packageName,
+                        usedMillis = liveUsedMillis,
+                        limitMinutes = limitMinutes,
+                        nowMs = now,
+                        snoozeUntilMs = snoozeUntil,
+                        enabled = curSettings.mindfulPauseEnabled,
+                        hasOverlayPermission = true
+                    )
+
+                if (showPause) {
+                    val safePkg = pkg!!
+                    val safeLimit = limitMinutes!!
+                    val appName = UsageStatsCalculator.resolveAppLabel(pm, safePkg)
+                    overlayController.showMindfulPause(
+                        packageName = safePkg,
+                        appName = appName,
+                        usedMillis = liveUsedMillis,
+                        limitMinutes = safeLimit
+                    )
+                } else {
+                    if (overlayController.isPauseShowing) {
+                        overlayController.hidePause()
+                    }
+                    val showPill = pkg != null &&
+                        OverlayDecisionLogic.shouldShowFloatingPill(
+                            packageName = pkg,
+                            ownPackageName = packageName,
+                            limitMinutes = limitMinutes,
+                            enabled = curSettings.floatingPillEnabled,
+                            hasOverlayPermission = true,
+                            pauseShowing = false
+                        )
+                    if (showPill) {
+                        val safePkg = pkg!!
+                        val safeLimit = limitMinutes!!
+                        val appName = UsageStatsCalculator.resolveAppLabel(pm, safePkg)
+                        overlayController.showOrUpdateFloatingPill(
+                            appName = appName,
+                            sessionElapsedMillis = (now - sessionStartMs).coerceAtLeast(0L),
+                            usedTodayMillis = liveUsedMillis,
+                            limitMinutes = safeLimit
+                        )
+                    } else {
+                        overlayController.hidePill()
+                    }
+                }
+
+                delay(1_000L)
+            }
+        }
     }
 
     private fun startMonitoring() {
@@ -91,8 +345,10 @@ class VacationNoticeService : Service() {
         lastActivityCheckMs = System.currentTimeMillis() - 60_000L
         monitoringJob = serviceScope.launch {
             resetAtMidnightIfNeeded()
+            var minuteTicks = 0
             while (true) {
                 delay(60_000L)
+                minuteTicks++
                 resetAtMidnightIfNeeded()
 
                 if (!PermissionUtils.hasUsageStatsPermission(this@VacationNoticeService)) {
@@ -113,7 +369,35 @@ class VacationNoticeService : Service() {
                 val todayUsageMap = UsageStatsCalculator.getTodayUsageMap(this@VacationNoticeService)
                 checkDailyGoalAlert(todayUsageMap.values.sum())
                 checkAppLimits(todayUsageMap)
+                checkBedtimeWindDown()
+                if (minuteTicks % 15 == 0) {
+                    WidgetSyncHelper.updateAllWidgets(this@VacationNoticeService)
+                }
             }
+        }
+    }
+
+    private fun checkBedtimeWindDown() {
+        val settings = cachedSettings
+        if (!settings.bedtimeEnabled) return
+        val cal = Calendar.getInstance()
+        val nowHour = cal.get(Calendar.HOUR_OF_DAY)
+        val nowMinute = cal.get(Calendar.MINUTE)
+        if (!BedtimeLogic.isWithinBedtime(
+                nowHour = nowHour,
+                nowMinute = nowMinute,
+                startHour = settings.bedtimeStartHour,
+                startMinute = settings.bedtimeStartMinute,
+                endHour = settings.bedtimeEndHour,
+                endMinute = settings.bedtimeEndMinute
+            )
+        ) {
+            return
+        }
+        val prefs = getSharedPreferences(GOAL_ALERT_PREFS, Context.MODE_PRIVATE)
+        if (!prefs.getBoolean("bedtime_winddown_sent", false)) {
+            NotificationHelper.sendBedtimeWindDownNotification(this)
+            prefs.edit().putBoolean("bedtime_winddown_sent", true).apply()
         }
     }
 
@@ -213,6 +497,8 @@ class VacationNoticeService : Service() {
                 .putString(KEY_LAST_RESET_DATE, today)
                 .apply()
             NotificationHelper.resetDailyAlerts(this)
+            PickupTracker.resetForDate(this)
+            snoozeUntilMap.clear()
             continuousActiveMinutes = 0
         }
     }
@@ -299,7 +585,7 @@ class VacationNoticeService : Service() {
     private fun buildForegroundNotification(): Notification {
         return NotificationCompat.Builder(this, NotificationHelper.SERVICE_STATUS_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("YourHour is active")
+            .setContentTitle("Sand Hour is active")
             .setContentText("Monitoring screen time — goal alerts & break reminders active")
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
@@ -312,7 +598,7 @@ class VacationNoticeService : Service() {
             channelId = NotificationHelper.SERVICE_STATUS_CHANNEL_ID,
             name = "Monitoring Status",
             importance = NotificationManager.IMPORTANCE_LOW,
-            descriptionText = "Persistent status notification while YourHour monitors screen time"
+            descriptionText = "Persistent status notification while Sand Hour monitors screen time"
         )
         NotificationHelper.ensureChannel(
             context = this,
@@ -326,7 +612,17 @@ class VacationNoticeService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        if (unlockReceiverRegistered) {
+            runCatching { unregisterReceiver(userPresentReceiver) }
+            unlockReceiverRegistered = false
+        }
+        overlayJob?.cancel()
+        overlayJob = null
         monitoringJob?.cancel()
+        monitoringJob = null
+        if (::overlayController.isInitialized) {
+            overlayController.release()
+        }
         serviceScope.cancel()
         super.onDestroy()
     }

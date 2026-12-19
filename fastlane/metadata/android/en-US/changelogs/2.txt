@@ -1,0 +1,7 @@
+v1.1.0:
+- Added daily phone pickup counter, longest phone-free break, chronological session timeline, 6-tier Mindful Balance level, and Mindful Challenges (screen-time diets).
+- Added opt-in Mindful Pause ("Take a Breath") limit overlay and draggable Floating Usage Pill with automatic screen-off cleanup.
+- Added 100% offline astronomical Prayer Times with city presets, custom coordinates, calculation methods, Hanafi/Shafi Asr toggle, and optional Wakt reminders.
+- Added 1-line daily mood check-in with screen-time correlation insights and Bedtime Wind-Down mode with Tomorrow's Top 3 planner.
+- Added 3 Jetpack Glance home screen widgets (Screen Time & Goal Ring, Habits & Prayer, 1-Tap Focus).
+- Added local JSON backup/restore with schema validation and CSV history export via Storage Access Framework.

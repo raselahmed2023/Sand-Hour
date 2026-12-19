@@ -3,6 +3,7 @@ package com.example.yourhour
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.example.yourhour.widgets.WidgetSyncHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -32,6 +33,9 @@ class BootReceiver : BroadcastReceiver() {
                         )
                     }
                 }
+                PrayerReminderScheduler.syncFromSettings(appContext)
+                WidgetSyncHelper.schedulePeriodicRefresh(appContext)
+                WidgetSyncHelper.updateAllWidgets(appContext)
             } finally {
                 pendingResult.finish()
             }

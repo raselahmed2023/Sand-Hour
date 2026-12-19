@@ -108,6 +108,26 @@ class TodoManager(private val context: Context) {
         return removedItem
     }
 
+    suspend fun replaceAllTodos(items: List<TodoItem>) {
+        context.todoDataStore.edit { preferences ->
+            val array = JSONArray()
+            items.forEach { item ->
+                if (item.id.isNotBlank() && item.title.isNotBlank()) {
+                    array.put(
+                        JSONObject().apply {
+                            put("id", item.id)
+                            put("title", item.title)
+                            put("reminderTime", item.reminderTime)
+                            put("isDone", item.isDone)
+                            put("requestCode", item.requestCode)
+                        }
+                    )
+                }
+            }
+            preferences[todoKey] = array.toString()
+        }
+    }
+
     private fun parseJsonArraySafe(json: String): JSONArray {
         return try {
             JSONArray(json)

@@ -52,4 +52,15 @@ class AppLimitManager(private val context: Context) {
             preferences.remove(key)
         }
     }
+
+    suspend fun replaceAllLimits(limits: Map<String, Long>) {
+        context.limitDataStore.edit { preferences ->
+            preferences.clear()
+            limits.forEach { (pkg, minutes) ->
+                if (pkg.isNotBlank() && minutes > 0L) {
+                    preferences[longPreferencesKey("$PREFIX$pkg")] = minutes
+                }
+            }
+        }
+    }
 }

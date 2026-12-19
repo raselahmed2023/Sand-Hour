@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.time.LocalDate
 
@@ -163,6 +164,28 @@ class HabitManager(private val context: Context) {
                 }
             }
             keysToRemove.forEach { preferences.remove(it) }
+        }
+    }
+
+    suspend fun exportAllEntries(): Map<String, String> {
+        val prefs = context.habitDataStore.data.first()
+        return buildMap {
+            prefs.asMap().forEach { (key, value) ->
+                if (value is String) {
+                    put(key.name, value)
+                }
+            }
+        }
+    }
+
+    suspend fun replaceAllEntries(entries: Map<String, String>) {
+        context.habitDataStore.edit { preferences ->
+            preferences.clear()
+            entries.forEach { (k, v) ->
+                if (k.isNotBlank() && v.isNotBlank()) {
+                    preferences[stringPreferencesKey(k)] = v
+                }
+            }
         }
     }
 

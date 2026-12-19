@@ -1,9 +1,11 @@
 package com.example.yourhour
 
 import android.app.Application
+import android.net.Uri
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.yourhour.widgets.WidgetSyncHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -21,6 +23,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Calendar
 import java.util.Locale
@@ -50,7 +53,19 @@ data class UsageUiState(
     val yearlyMillis: Long = 0L,
     val dayBreakdown: DayBreakdown = DayBreakdown(0L, 0L, 0L),
     val selectedDayIndex: Int = 6,
-    val showAllApps: Boolean = false
+    val showAllApps: Boolean = false,
+    val pickupCount: Int = 0,
+    val longestBreakMillis: Long = 0L,
+    val timelineSessions: List<TimelineSession> = emptyList(),
+    val showFullTimeline: Boolean = false,
+    val mindfulBalance: MindfulBalanceResult = MindfulBalanceResult(
+        tier = MindfulBalanceTier.BALANCED,
+        score = 60,
+        avgDailyHours = 0f,
+        avgDailyPickups = 0f,
+        daysEvaluated = 1
+    ),
+    val morningSocialMillis: Long = 0L
 )
 
 data class FocusUiState(
@@ -72,14 +87,28 @@ data class FocusUiState(
     }
 }
 
+data class PrayerUiState(
+    val schedule: DailyPrayerSchedule? = null,
+    val nextPrayer: NextPrayerInfo? = null,
+    val cityName: String = "Dhaka",
+    val methodName: String = "KARACHI",
+    val hanafiAsr: Boolean = true,
+    val remindersEnabled: Boolean = false
+)
+
 @OptIn(ExperimentalCoroutinesApi::class)
-class YourHourViewModel(application: Application) : AndroidViewModel(application) {
+class SandHourViewModel(application: Application) : AndroidViewModel(application) {
 
     private val appContext = application.applicationContext
     private val goalManager = GoalManager(appContext)
     private val limitManager = AppLimitManager(appContext)
     private val habitManager = HabitManager(appContext)
     private val todoManager = TodoManager(appContext)
+    private val dailyHistoryStore = DailyHistoryStore(appContext)
+    private val challengeManager = ChallengeManager(appContext)
+    private val appSettingsManager = AppSettingsManager(appContext)
+    private val moodManager = MoodManager(appContext)
+    private val backupRepository = BackupRepository(appContext)
 
     // ── Permissions & Navigation ───────────────────────────────────
     private val _hasUsagePermission = MutableStateFlow(PermissionUtils.hasUsageStatsPermission(appContext))
@@ -87,6 +116,14 @@ class YourHourViewModel(application: Application) : AndroidViewModel(application
 
     private val _hasNotificationPermission = MutableStateFlow(PermissionUtils.hasNotificationPermission(appContext))
     val hasNotificationPermission: StateFlow<Boolean> = _hasNotificationPermission.asStateFlow()
+
+    private val _hasOverlayPermission = MutableStateFlow(PermissionUtils.hasOverlayPermission(appContext))
+    val hasOverlayPermission: StateFlow<Boolean> = _hasOverlayPermission.asStateFlow()
+
+    val appSettings: StateFlow<AppSettingsState> = appSettingsManager.settingsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppSettingsState())
+
+    private var pendingOverlayToggle: String? = null
 
     private val _selectedTab = MutableStateFlow(AppTab.HOME)
     val selectedTab: StateFlow<AppTab> = _selectedTab.asStateFlow()
@@ -127,6 +164,83 @@ class YourHourViewModel(application: Application) : AndroidViewModel(application
     private val _currentDate = MutableStateFlow(LocalDate.now())
     val currentDate: StateFlow<LocalDate> = _currentDate.asStateFlow()
 
+    private val _currentMinuteTick = MutableStateFlow(LocalTime.now().let { it.hour * 60 + it.minute })
+
+    val prayerUiState: StateFlow<PrayerUiState> = combine(
+        appSettings,
+        _currentDate,
+        _currentMinuteTick
+    ) { settings, date, _ ->
+        val method = PrayerCalculationMethod.fromName(settings.prayerMethodName)
+        val todaySched = PrayerTimesCalculator.calculateForDate(
+            date = date,
+            latitude = settings.prayerLatitude,
+            longitude = settings.prayerLongitude,
+            method = method,
+            hanafiAsr = settings.prayerHanafiAsr
+        )
+        val tomorrowSched = PrayerTimesCalculator.calculateForDate(
+            date = date.plusDays(1),
+            latitude = settings.prayerLatitude,
+            longitude = settings.prayerLongitude,
+            method = method,
+            hanafiAsr = settings.prayerHanafiAsr
+        )
+        val next = PrayerTimesCalculator.findNextPrayer(
+            now = LocalTime.now(),
+            todaySchedule = todaySched,
+            tomorrowSchedule = tomorrowSched
+        )
+        PrayerUiState(
+            schedule = todaySched,
+            nextPrayer = next,
+            cityName = settings.prayerCityName,
+            methodName = method.displayName,
+            hanafiAsr = settings.prayerHanafiAsr,
+            remindersEnabled = settings.prayerRemindersEnabled
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PrayerUiState())
+
+    val isBedtimeActive: StateFlow<Boolean> = combine(
+        appSettings,
+        _currentMinuteTick
+    ) { settings, minuteOfDay ->
+        if (!settings.bedtimeEnabled) {
+            false
+        } else {
+            BedtimeLogic.isWithinBedtime(
+                nowHour = minuteOfDay / 60,
+                nowMinute = minuteOfDay % 60,
+                startHour = settings.bedtimeStartHour,
+                startMinute = settings.bedtimeStartMinute,
+                endHour = settings.bedtimeEndHour,
+                endMinute = settings.bedtimeEndMinute
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    private val _showTomorrowTop3Dialog = MutableStateFlow(false)
+    val showTomorrowTop3Dialog: StateFlow<Boolean> = _showTomorrowTop3Dialog.asStateFlow()
+
+    val todayMood: StateFlow<MoodEntry?> = combine(
+        moodManager.entriesFlow,
+        _currentDate
+    ) { entries, date ->
+        val dateStr = date.toString()
+        entries.firstOrNull { it.date == dateStr }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val moodInsight: StateFlow<MoodInsightResult> = combine(
+        moodManager.entriesFlow,
+        dailyHistoryStore.historyFlow
+    ) { entries, history ->
+        MoodInsightCalculator.computeInsight(entries, history)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        MoodInsightCalculator.computeInsight(emptyList(), emptyMap())
+    )
+
     val habitDoneStates: StateFlow<Map<String, Boolean>> = combine(_currentDate, _customHabits) { date, custom ->
         val keys = morningHabits.map { it.key } + custom.map { it.key } + prayers.map { "prayer_$it" }
         date to keys
@@ -142,13 +256,61 @@ class YourHourViewModel(application: Application) : AndroidViewModel(application
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     // ── Focus Timer & Clock ────────────────────────────────────────
-    private val _focusState = MutableStateFlow(FocusUiState())
+    private val _focusState = MutableStateFlow(
+        FocusSnapshotStore.load(appContext).let { snap ->
+            FocusUiState(
+                isWorkSession = snap.isWorkSession,
+                isRunning = false,
+                totalSeconds = snap.totalSeconds,
+                remainingSeconds = snap.remainingSeconds,
+                sessionCount = snap.sessionCount
+            )
+        }
+    )
     val focusState: StateFlow<FocusUiState> = _focusState.asStateFlow()
     private var timerJob: Job? = null
 
     // ── Life / To-Do ───────────────────────────────────────────────
     val todos: StateFlow<List<TodoItem>> = todoManager.todosFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    // ── Mindful Challenges ─────────────────────────────────────────
+    val challenges: StateFlow<List<ChallengeUiItem>> = combine(
+        challengeManager.statesFlow,
+        _usageState,
+        _currentDate
+    ) { stateMap, usage, _ ->
+        PresetChallenges.all.map { def ->
+            val st = stateMap[def.id] ?: ChallengeState(id = def.id)
+            val detail = when (def.ruleType) {
+                ChallengeRuleType.NO_SOCIALS_BEFORE_10AM -> {
+                    val cal = Calendar.getInstance()
+                    val hour = cal.get(Calendar.HOUR_OF_DAY)
+                    when {
+                        !st.isActive -> "Target: ${def.targetDays} days"
+                        usage.morningSocialMillis >= 60_000L ->
+                            "Social usage before 10 AM: ${TimeMath.formatDuration(usage.morningSocialMillis)}"
+                        hour >= 10 -> "Clean morning passed today!"
+                        else -> "0m social use before 10 AM so far"
+                    }
+                }
+                ChallengeRuleType.UNDER_3H_DAILY_DIET -> {
+                    if (!st.isActive) "Target: ${def.targetDays} days"
+                    else "${TimeMath.formatDuration(usage.totalTodayMillis)} / 3h 0m today"
+                }
+                ChallengeRuleType.UNDER_40_PICKUPS -> {
+                    if (!st.isActive) "Target: ${def.targetDays} days"
+                    else "${usage.pickupCount} / 40 pickups today"
+                }
+                ChallengeRuleType.BEDTIME_PHONE_FREE_HOUR -> {
+                    if (!st.isActive) "Target: ${def.targetDays} days"
+                    else if (st.todayStatus == ChallengeDayStatus.PASSED_TODAY) "Logged phone-free tonight!"
+                    else "Tap Check In when putting phone away"
+                }
+            }
+            ChallengeUiItem(definition = def, state = st, todayDetail = detail)
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     init {
         viewModelScope.launch {
@@ -159,6 +321,7 @@ class YourHourViewModel(application: Application) : AndroidViewModel(application
             }
         }
         startClockAndDateTicker()
+        WidgetSyncHelper.schedulePeriodicRefresh(appContext)
         if (_hasUsagePermission.value) {
             refreshUsageStats()
         }
@@ -173,6 +336,10 @@ class YourHourViewModel(application: Application) : AndroidViewModel(application
                     _currentDate.value = now
                 }
                 val cal = Calendar.getInstance()
+                val minuteOfDay = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+                if (_currentMinuteTick.value != minuteOfDay) {
+                    _currentMinuteTick.value = minuteOfDay
+                }
                 _focusState.update { state ->
                     state.copy(
                         clockHours = String.format(Locale.US, "%02d", cal.get(Calendar.HOUR_OF_DAY)),
@@ -189,9 +356,20 @@ class YourHourViewModel(application: Application) : AndroidViewModel(application
     fun onAppResumed() {
         val usageGranted = PermissionUtils.hasUsageStatsPermission(appContext)
         val notifGranted = PermissionUtils.hasNotificationPermission(appContext)
+        val overlayGranted = PermissionUtils.hasOverlayPermission(appContext)
         val newlyGrantedUsage = !_hasUsagePermission.value && usageGranted
         _hasUsagePermission.value = usageGranted
         _hasNotificationPermission.value = notifGranted
+        _hasOverlayPermission.value = overlayGranted
+
+        if (overlayGranted && pendingOverlayToggle != null) {
+            val target = pendingOverlayToggle
+            pendingOverlayToggle = null
+            when (target) {
+                "pause" -> setMindfulPauseEnabled(true)
+                "pill" -> setFloatingPillEnabled(true)
+            }
+        }
 
         val today = LocalDate.now()
         if (_currentDate.value != today) {
@@ -231,6 +409,64 @@ class YourHourViewModel(application: Application) : AndroidViewModel(application
             val yearly = UsageStatsCalculator.getYearlyUsageMillis(appContext)
             val breakdown = UsageStatsCalculator.getDayBreakdown(appContext)
 
+            val todayDate = LocalDate.now()
+            val todayPickupSummary = UsageStatsCalculator.getPickupSummaryForDay(
+                context = appContext,
+                daysAgo = 0,
+                broadcastUnlocksMs = PickupTracker.getUnlocksForDate(appContext, todayDate)
+            )
+            val timeline = UsageStatsCalculator.getTodayTimeline(appContext)
+            val morningSocialMillis = UsageStatsCalculator.getMorningSocialUsageMillis(appContext)
+
+            val existingHistory = dailyHistoryStore.getHistorySnapshot()
+            val last7Snapshots = (6 downTo 0).mapIndexed { idx, daysAgo ->
+                val d = todayDate.minusDays(daysAgo.toLong())
+                val dStr = d.toString()
+                val existing = existingHistory[dStr]
+                if (daysAgo == 0) {
+                    DailyUsageSnapshot(
+                        date = dStr,
+                        screenTimeMillis = totalToday,
+                        pickupCount = todayPickupSummary.pickupCount,
+                        longestBreakMillis = todayPickupSummary.longestBreakMillis
+                    )
+                } else {
+                    val weeklyHours = weekly.getOrNull(idx)?.hours ?: 0f
+                    val screenMs = (weeklyHours * 3_600_000f).toLong().coerceAtLeast(existing?.screenTimeMillis ?: 0L)
+                    val pickupSummary = if ((existing?.pickupCount ?: 0) > 0) {
+                        null
+                    } else {
+                        UsageStatsCalculator.getPickupSummaryForDay(appContext, daysAgo = daysAgo)
+                    }
+                    DailyUsageSnapshot(
+                        date = dStr,
+                        screenTimeMillis = screenMs,
+                        pickupCount = maxOf(existing?.pickupCount ?: 0, pickupSummary?.pickupCount ?: 0),
+                        longestBreakMillis = maxOf(existing?.longestBreakMillis ?: 0L, pickupSummary?.longestBreakMillis ?: 0L)
+                    )
+                }
+            }
+            dailyHistoryStore.upsertDays(last7Snapshots)
+
+            val todayHours = TimeMath.millisToFractionalHours(totalToday)
+            val balance = MindfulBalanceCalculator.computeBalance(
+                dailyHours = weekly.takeLast(7).map { it.hours },
+                dailyPickups = last7Snapshots.map { it.pickupCount },
+                todayHours = todayHours,
+                todayPickups = todayPickupSummary.pickupCount
+            )
+
+            val yesterdaySnap = last7Snapshots.getOrNull(5)
+            val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+            challengeManager.evaluateChallenges(
+                today = todayDate,
+                hourOfDay = currentHour,
+                todayTotalMillis = totalToday,
+                todayPickups = todayPickupSummary.pickupCount,
+                morningSocialMillis = morningSocialMillis,
+                yesterdaySnapshot = yesterdaySnap
+            )
+
             _usageState.update { prev ->
                 val last7Count = weekly.takeLast(7).size
                 val clampedSelection = if (last7Count > 0) {
@@ -249,9 +485,15 @@ class YourHourViewModel(application: Application) : AndroidViewModel(application
                     yesterdayHours = yesterday,
                     yearlyMillis = yearly,
                     dayBreakdown = breakdown,
-                    selectedDayIndex = clampedSelection
+                    selectedDayIndex = clampedSelection,
+                    pickupCount = todayPickupSummary.pickupCount,
+                    longestBreakMillis = todayPickupSummary.longestBreakMillis,
+                    timelineSessions = timeline,
+                    mindfulBalance = balance,
+                    morningSocialMillis = morningSocialMillis
                 )
             }
+            WidgetSyncHelper.updateAllWidgets(appContext)
         }
     }
 
@@ -261,6 +503,24 @@ class YourHourViewModel(application: Application) : AndroidViewModel(application
 
     fun toggleShowAllHomeApps() {
         _usageState.update { it.copy(showAllApps = !it.showAllApps) }
+    }
+
+    fun toggleShowFullTimeline() {
+        _usageState.update { it.copy(showFullTimeline = !it.showFullTimeline) }
+    }
+
+    fun toggleChallenge(challengeId: String) {
+        viewModelScope.launch {
+            challengeManager.toggleChallengeActive(challengeId)
+            refreshUsageStats()
+        }
+    }
+
+    fun markChallengeTodayDone(challengeId: String) {
+        viewModelScope.launch {
+            challengeManager.markChallengeCompletedToday(challengeId)
+            _snackbarMessages.emit("Challenge day logged!")
+        }
     }
 
     // ── Goals & App Limits Actions ─────────────────────────────────
@@ -274,6 +534,7 @@ class YourHourViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             goalManager.saveDailyGoal(target)
             hasUserEditedDraftGoal = false
+            WidgetSyncHelper.requestImmediateRefresh(appContext)
             _snackbarMessages.emit("Daily screen time goal saved (${target}h)")
         }
     }
@@ -289,6 +550,123 @@ class YourHourViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             limitManager.clearLimit(packageName)
             _snackbarMessages.emit("Removed limit for $appName")
+        }
+    }
+
+    fun setPendingOverlayFeature(feature: String?) {
+        pendingOverlayToggle = feature
+    }
+
+    fun setMindfulPauseEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            appSettingsManager.setMindfulPauseEnabled(enabled)
+            _snackbarMessages.emit(
+                if (enabled) "Mindful Pause overlay enabled for exceeded app limits"
+                else "Mindful Pause disabled (notification alerts remain active)"
+            )
+        }
+    }
+
+    fun setFloatingPillEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            appSettingsManager.setFloatingPillEnabled(enabled)
+            _snackbarMessages.emit(
+                if (enabled) "Floating usage pill enabled for tracked apps"
+                else "Floating usage pill disabled"
+            )
+        }
+    }
+
+    fun updatePrayerSettings(
+        cityName: String,
+        latitude: Double,
+        longitude: Double,
+        methodName: String,
+        hanafiAsr: Boolean,
+        remindersEnabled: Boolean
+    ) {
+        viewModelScope.launch {
+            appSettingsManager.updatePrayerSettings(
+                cityName = cityName,
+                latitude = latitude,
+                longitude = longitude,
+                methodName = methodName,
+                hanafiAsr = hanafiAsr,
+                remindersEnabled = remindersEnabled
+            )
+            val updated = appSettingsManager.getSnapshot()
+            PrayerReminderScheduler.scheduleNextPrayer(appContext, updated)
+            WidgetSyncHelper.requestImmediateRefresh(appContext)
+            _snackbarMessages.emit("Prayer times updated for ${updated.prayerCityName}")
+        }
+    }
+
+    fun updateBedtimeSettings(
+        enabled: Boolean,
+        startHour: Int,
+        startMinute: Int,
+        endHour: Int,
+        endMinute: Int
+    ) {
+        viewModelScope.launch {
+            appSettingsManager.updateBedtimeSettings(
+                enabled = enabled,
+                startHour = startHour,
+                startMinute = startMinute,
+                endHour = endHour,
+                endMinute = endMinute
+            )
+            _snackbarMessages.emit(
+                if (enabled) {
+                    "Bedtime wind-down set (${BedtimeLogic.formatWindow(startHour, startMinute, endHour, endMinute)})"
+                } else {
+                    "Bedtime wind-down disabled"
+                }
+            )
+        }
+    }
+
+    fun saveTodayMood(mood: MoodLevel, note: String = "") {
+        viewModelScope.launch {
+            moodManager.saveMood(mood = mood, note = note, date = LocalDate.now())
+            _snackbarMessages.emit("Mood logged: ${mood.emoji} ${mood.label}")
+        }
+    }
+
+    fun openTomorrowTop3Planner() {
+        _selectedTab.value = AppTab.LIFE
+        _lifeSection.value = LifeSection.TODOS
+        _showTomorrowTop3Dialog.value = true
+    }
+
+    fun dismissTomorrowTop3Planner() {
+        _showTomorrowTop3Dialog.value = false
+    }
+
+    fun addTomorrowTop3Todos(rawTitles: List<String>) {
+        val cleaned = rawTitles.map { it.trim() }.filter { it.isNotBlank() }.take(3)
+        if (cleaned.isEmpty()) return
+        val defaultSlots = listOf(
+            Triple(8, 0, "AM"),
+            Triple(10, 0, "AM"),
+            Triple(1, 0, "PM")
+        )
+        viewModelScope.launch {
+            cleaned.forEachIndexed { idx, title ->
+                val (h, m, amPm) = defaultSlots.getOrElse(idx) { Triple(9, 0, "AM") }
+                val timeStr = String.format(Locale.US, "%02d:%02d %s", h, m, amPm)
+                val created = todoManager.addTodo(title, timeStr)
+                ReminderScheduler.scheduleReminder(
+                    context = appContext,
+                    title = created.title,
+                    hour12 = h,
+                    minute = m,
+                    isPm = amPm == "PM",
+                    requestCode = created.requestCode
+                )
+            }
+            _showTomorrowTop3Dialog.value = false
+            _snackbarMessages.emit("Added ${cleaned.size} priority task(s) for tomorrow")
         }
     }
 
@@ -310,6 +688,7 @@ class YourHourViewModel(application: Application) : AndroidViewModel(application
         _currentDate.value = date
         viewModelScope.launch {
             habitManager.toggleHabitWithStreak(habitKey, done = !currentlyDone, date = date)
+            WidgetSyncHelper.requestImmediateRefresh(appContext)
         }
     }
 
@@ -319,6 +698,7 @@ class YourHourViewModel(application: Application) : AndroidViewModel(application
         _currentDate.value = date
         viewModelScope.launch {
             habitManager.togglePrayer(prayer, done = !currentlyDone, date = date)
+            WidgetSyncHelper.requestImmediateRefresh(appContext)
         }
     }
 
@@ -344,6 +724,28 @@ class YourHourViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun handleWidgetNavigation(tabName: String?, autoStartFocus: Boolean) {
+        val targetTab = tabName?.let { name -> AppTab.entries.firstOrNull { it.name == name } }
+        if (targetTab != null) {
+            _selectedTab.value = targetTab
+            if (targetTab == AppTab.LIFE) {
+                _lifeSection.value = LifeSection.HABITS
+            }
+        }
+        if (autoStartFocus) {
+            _selectedTab.value = AppTab.FOCUS
+            _focusState.update { it.copy(isSessionView = true) }
+            if (!_focusState.value.isRunning) {
+                startFocusTimer()
+            }
+        }
+    }
+
+    private fun persistFocusAndSyncWidget() {
+        FocusSnapshotStore.save(appContext, _focusState.value)
+        WidgetSyncHelper.requestImmediateRefresh(appContext)
+    }
+
     // ── Focus Pomodoro Actions ─────────────────────────────────────
     fun setFocusSessionView(isSession: Boolean) {
         _focusState.update { it.copy(isSessionView = isSession) }
@@ -365,6 +767,7 @@ class YourHourViewModel(application: Application) : AndroidViewModel(application
 
         val endElapsedMs = SystemClock.elapsedRealtime() + startRemaining * 1_000L
         _focusState.update { it.copy(isRunning = true) }
+        persistFocusAndSyncWidget()
 
         timerJob = viewModelScope.launch {
             while (true) {
@@ -386,6 +789,7 @@ class YourHourViewModel(application: Application) : AndroidViewModel(application
         timerJob?.cancel()
         timerJob = null
         _focusState.update { it.copy(isRunning = false) }
+        persistFocusAndSyncWidget()
     }
 
     private fun onFocusPhaseFinished() {
@@ -408,6 +812,7 @@ class YourHourViewModel(application: Application) : AndroidViewModel(application
                 remainingSeconds = nextDuration
             )
         }
+        persistFocusAndSyncWidget()
         NotificationHelper.sendFocusCompleteAlert(
             context = appContext,
             completedWorkSession = wasWork,
@@ -426,6 +831,7 @@ class YourHourViewModel(application: Application) : AndroidViewModel(application
     fun resetFocusPhase() {
         pauseFocusTimer()
         _focusState.update { it.copy(remainingSeconds = it.totalSeconds) }
+        persistFocusAndSyncWidget()
     }
 
     fun skipFocusPhase() {
@@ -445,6 +851,7 @@ class YourHourViewModel(application: Application) : AndroidViewModel(application
                 remainingSeconds = nextDuration
             )
         }
+        persistFocusAndSyncWidget()
     }
 
     fun resetFocusCycle() {
@@ -458,6 +865,7 @@ class YourHourViewModel(application: Application) : AndroidViewModel(application
                 sessionCount = 0
             )
         }
+        persistFocusAndSyncWidget()
     }
 
     // ── Life / To-Do Actions ───────────────────────────────────────
@@ -512,6 +920,46 @@ class YourHourViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             ReminderScheduler.cancelReminder(appContext, todo.requestCode)
             todoManager.deleteTodo(todo.id)
+        }
+    }
+
+    // ── Backup & Export (JSON / CSV) ───────────────────────────────
+    fun exportBackup(uri: Uri) {
+        viewModelScope.launch {
+            val result = backupRepository.exportBackupToUri(uri)
+            result.onSuccess { msg ->
+                _snackbarMessages.emit(msg)
+            }.onFailure { err ->
+                _snackbarMessages.emit("Backup failed: ${err.message ?: "unknown error"}")
+            }
+        }
+    }
+
+    fun restoreBackup(uri: Uri) {
+        viewModelScope.launch {
+            val result = backupRepository.restoreBackupFromUri(uri)
+            result.onSuccess { msg ->
+                _customHabits.value = CustomHabitStore.load(appContext)
+                hasUserEditedDraftGoal = false
+                if (PermissionUtils.hasUsageStatsPermission(appContext)) {
+                    refreshUsageStats()
+                }
+                WidgetSyncHelper.updateAllWidgets(appContext)
+                _snackbarMessages.emit(msg)
+            }.onFailure { err ->
+                _snackbarMessages.emit("Restore failed: ${err.message ?: "invalid backup file"}")
+            }
+        }
+    }
+
+    fun exportCsvStats(uri: Uri) {
+        viewModelScope.launch {
+            val result = backupRepository.exportCsvToUri(uri)
+            result.onSuccess { msg ->
+                _snackbarMessages.emit(msg)
+            }.onFailure { err ->
+                _snackbarMessages.emit("CSV export failed: ${err.message ?: "unknown error"}")
+            }
         }
     }
 }

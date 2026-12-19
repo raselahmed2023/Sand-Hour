@@ -24,10 +24,16 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.yourhour.MoodEntry
+import com.example.yourhour.MoodLevel
 import com.example.yourhour.R
 import com.example.yourhour.TimeMath
 import com.example.yourhour.UsageUiState
 import com.example.yourhour.ui.components.AppUsageRowCard
+import com.example.yourhour.ui.components.BedtimeWindDownCard
+import com.example.yourhour.ui.components.DailyMoodCheckInCard
+import com.example.yourhour.ui.components.MindfulBalanceBadge
+import com.example.yourhour.ui.components.PickupAndBreakRow
 import com.example.yourhour.ui.theme.CozyWarning
 import java.util.concurrent.TimeUnit
 
@@ -35,9 +41,14 @@ import java.util.concurrent.TimeUnit
 @Composable
 fun HomeScreen(
     state: UsageUiState,
+    todayMood: MoodEntry?,
+    isBedtimeActive: Boolean,
+    bedtimeWindowLabel: String,
     listState: LazyListState,
     onSelectDay: (Int) -> Unit,
     onToggleShowAllApps: () -> Unit,
+    onSaveMood: (MoodLevel, String) -> Unit,
+    onPlanTomorrowTop3: () -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -136,26 +147,37 @@ fun HomeScreen(
                         )
                         Spacer(modifier = Modifier.height(12.dp))
 
-                        if (avgHours > 0f) {
-                            val badgeColor = if (isAboveAverage) dangerAccent else primaryAccent
-                            Box(
-                                modifier = Modifier
-                                    .background(badgeColor.copy(alpha = 0.16f), RoundedCornerShape(20.dp))
-                                    .padding(horizontal = 12.dp, vertical = 5.dp)
-                            ) {
-                                Text(
-                                    text = if (isAboveAverage) {
-                                        "Above 7-day avg · ${TimeMath.formatFractionalHours(avgHours)}"
-                                    } else {
-                                        "Below 7-day avg · ${TimeMath.formatFractionalHours(avgHours)}"
-                                    },
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = badgeColor
-                                )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            MindfulBalanceBadge(
+                                tier = state.mindfulBalance.tier,
+                                score = state.mindfulBalance.score
+                            )
+                            if (avgHours > 0f) {
+                                val badgeColor = if (isAboveAverage) dangerAccent else primaryAccent
+                                Box(
+                                    modifier = Modifier
+                                        .background(badgeColor.copy(alpha = 0.16f), RoundedCornerShape(20.dp))
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = if (isAboveAverage) {
+                                            "Above avg · ${TimeMath.formatFractionalHours(avgHours)}"
+                                        } else {
+                                            "Below avg · ${TimeMath.formatFractionalHours(avgHours)}"
+                                        },
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = badgeColor,
+                                        maxLines = 1
+                                    )
+                                }
                             }
-                            Spacer(modifier = Modifier.height(12.dp))
                         }
+                        Spacer(modifier = Modifier.height(12.dp))
 
                         if (last7.isNotEmpty()) {
                             Card(
@@ -265,6 +287,33 @@ fun HomeScreen(
                 }
             }
 
+            item(key = "pickups_and_break") {
+                PickupAndBreakRow(
+                    pickupCount = state.pickupCount,
+                    longestBreakMillis = state.longestBreakMillis,
+                    avgDailyPickups = state.mindfulBalance.avgDailyPickups,
+                    cardBg = cardBg
+                )
+            }
+
+            if (isBedtimeActive) {
+                item(key = "bedtime_winddown_home") {
+                    BedtimeWindDownCard(
+                        windowLabel = bedtimeWindowLabel,
+                        cardBg = cardBg,
+                        onPlanTomorrowTop3 = onPlanTomorrowTop3
+                    )
+                }
+            }
+
+            item(key = "daily_mood_checkin") {
+                DailyMoodCheckInCard(
+                    todayMood = todayMood,
+                    cardBg = cardBg,
+                    onSaveMood = onSaveMood
+                )
+            }
+
             if (top3.isNotEmpty()) {
                 item(key = "top_apps_header") {
                     Row(
@@ -306,6 +355,33 @@ fun HomeScreen(
                         )
                     }
                 }
+            }
+
+            item(key = "pickups_and_break") {
+                PickupAndBreakRow(
+                    pickupCount = state.pickupCount,
+                    longestBreakMillis = state.longestBreakMillis,
+                    avgDailyPickups = state.mindfulBalance.avgDailyPickups,
+                    cardBg = cardBg
+                )
+            }
+
+            if (isBedtimeActive) {
+                item(key = "bedtime_winddown_home") {
+                    BedtimeWindDownCard(
+                        windowLabel = bedtimeWindowLabel,
+                        cardBg = cardBg,
+                        onPlanTomorrowTop3 = onPlanTomorrowTop3
+                    )
+                }
+            }
+
+            item(key = "daily_mood_checkin") {
+                DailyMoodCheckInCard(
+                    todayMood = todayMood,
+                    cardBg = cardBg,
+                    onSaveMood = onSaveMood
+                )
             }
 
             if (displayedRemaining.isNotEmpty()) {
@@ -351,6 +427,33 @@ fun HomeScreen(
                 }
             }
 
+            item(key = "pickups_and_break") {
+                PickupAndBreakRow(
+                    pickupCount = state.pickupCount,
+                    longestBreakMillis = state.longestBreakMillis,
+                    avgDailyPickups = state.mindfulBalance.avgDailyPickups,
+                    cardBg = cardBg
+                )
+            }
+
+            if (isBedtimeActive) {
+                item(key = "bedtime_winddown_home") {
+                    BedtimeWindDownCard(
+                        windowLabel = bedtimeWindowLabel,
+                        cardBg = cardBg,
+                        onPlanTomorrowTop3 = onPlanTomorrowTop3
+                    )
+                }
+            }
+
+            item(key = "daily_mood_checkin") {
+                DailyMoodCheckInCard(
+                    todayMood = todayMood,
+                    cardBg = cardBg,
+                    onSaveMood = onSaveMood
+                )
+            }
+
             if (state.appUsageList.isEmpty()) {
                 item(key = "empty_usage") {
                     Card(
@@ -370,6 +473,33 @@ fun HomeScreen(
                         )
                     }
                 }
+            }
+
+            item(key = "pickups_and_break") {
+                PickupAndBreakRow(
+                    pickupCount = state.pickupCount,
+                    longestBreakMillis = state.longestBreakMillis,
+                    avgDailyPickups = state.mindfulBalance.avgDailyPickups,
+                    cardBg = cardBg
+                )
+            }
+
+            if (isBedtimeActive) {
+                item(key = "bedtime_winddown_home") {
+                    BedtimeWindDownCard(
+                        windowLabel = bedtimeWindowLabel,
+                        cardBg = cardBg,
+                        onPlanTomorrowTop3 = onPlanTomorrowTop3
+                    )
+                }
+            }
+
+            item(key = "daily_mood_checkin") {
+                DailyMoodCheckInCard(
+                    todayMood = todayMood,
+                    cardBg = cardBg,
+                    onSaveMood = onSaveMood
+                )
             }
 
             item(key = "bottom_spacer") {

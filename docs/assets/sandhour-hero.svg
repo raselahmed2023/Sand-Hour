@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 260" width="920" height="260" role="img" aria-label="Sand Hour animated hero banner">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#121010"/>
+      <stop offset="55%" stop-color="#1B1715"/>
+      <stop offset="100%" stop-color="#221C19"/>
+    </linearGradient>
+    <radialGradient id="haloGrad" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#E07A5F" stop-opacity="0.32"/>
+      <stop offset="65%" stop-color="#E8C59A" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#121010" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sandGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#F2CC8F"/>
+      <stop offset="100%" stop-color="#E07A5F"/>
+    </linearGradient>
+    <linearGradient id="borderGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#423A35"/>
+      <stop offset="50%" stop-color="#E07A5F" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#423A35"/>
+    </linearGradient>
+    <style>
+      .title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-weight: 800; fill: #F4EDE8; }
+      .quote { font-family: Georgia, "Times New Roman", serif; font-style: italic; fill: #E8C59A; }
+      .sub { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #B3A79F; }
+      .pill-text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; font-weight: 700; font-size: 12px; }
+      .pulse-ring {
+        transform-origin: 145px 130px;
+        animation: breath 4.5s ease-in-out infinite;
+      }
+      @keyframes breath {
+        0%, 100% { transform: scale(0.95); opacity: 0.45; }
+        50% { transform: scale(1.07); opacity: 0.85; }
+      }
+    </style>
+  </defs>
+
+  <!-- Card frame -->
+  <rect x="4" y="4" width="912" height="252" rx="26" fill="url(#bgGrad)" stroke="url(#borderGrad)" stroke-width="1.5"/>
+
+  <!-- Subtle background grid accents -->
+  <circle cx="845" cy="52" r="95" fill="#E07A5F" fill-opacity="0.04"/>
+  <circle cx="770" cy="215" r="70" fill="#81B29A" fill-opacity="0.04"/>
+
+  <!-- Breathing glow behind hourglass -->
+  <circle cx="145" cy="130" r="88" fill="url(#haloGrad)" class="pulse-ring"/>
+  <circle cx="145" cy="130" r="68" fill="none" stroke="#E07A5F" stroke-opacity="0.28" stroke-width="1.5" stroke-dasharray="6 6">
+    <animateTransform attributeName="transform" type="rotate" from="0 145 130" to="360 145 130" dur="36s" repeatCount="indefinite"/>
+  </circle>
+  <circle cx="145" cy="130" r="56" fill="#201C1A" stroke="#423A35" stroke-width="1.2"/>
+
+  <!-- Hourglass top & bottom caps -->
+  <rect x="111" y="79" width="68" height="7" rx="3.5" fill="#F4EDE8"/>
+  <rect x="111" y="174" width="68" height="7" rx="3.5" fill="#F4EDE8"/>
+
+  <!-- Hourglass glass frame -->
+  <path d="M117,86 L173,86 L147.2,126.5 L147.2,133.5 L173,174 L117,174 L142.8,133.5 L142.8,126.5 Z"
+        fill="#161312" fill-opacity="0.6" stroke="#F4EDE8" stroke-width="3.2" stroke-linejoin="round"/>
+
+  <!-- Upper sand wedge -->
+  <path d="M126,99 L164,99 L146.5,123 L143.5,123 Z" fill="url(#sandGrad)" opacity="0.92">
+    <animate attributeName="opacity" values="0.95;0.75;0.95" dur="4s" repeatCount="indefinite"/>
+  </path>
+
+  <!-- Falling sand stream + animated grains -->
+  <line x1="145" y1="127" x2="145" y2="162" stroke="#F2CC8F" stroke-width="2" stroke-linecap="round" stroke-dasharray="4 4">
+    <animate attributeName="stroke-dashoffset" values="8;0" dur="0.7s" repeatCount="indefinite"/>
+  </line>
+  <circle cx="145" cy="136" r="1.8" fill="#F2CC8F">
+    <animate attributeName="cy" values="129;164" dur="1.1s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="1;0.9;0" dur="1.1s" repeatCount="indefinite"/>
+  </circle>
+  <circle cx="145" cy="148" r="1.5" fill="#E8C59A">
+    <animate attributeName="cy" values="129;164" dur="1.1s" begin="0.55s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="1;0.9;0" dur="1.1s" begin="0.55s" repeatCount="indefinite"/>
+  </circle>
+
+  <!-- Lower sand mound -->
+  <path d="M122,171 Q145,150 168,171 Z" fill="url(#sandGrad)"/>
+
+  <!-- Brand title & version badge -->
+  <text x="250" y="96" font-size="44" letter-spacing="-0.5" class="title">Sand Hour</text>
+  <rect x="480" y="67" width="70" height="28" rx="14" fill="#4B251B" stroke="#E07A5F" stroke-width="1"/>
+  <text x="515" y="85" text-anchor="middle" fill="#E8C59A" class="pill-text">v1.1.0</text>
+
+  <!-- Tagline -->
+  <text x="252" y="130" font-size="18" class="quote">"You will never have this day again."</text>
+  <text x="252" y="158" font-size="14" class="sub">Cozy, 100% offline mindful screen time, app limits, Pomodoro &amp; daily life companion for Android.</text>
+
+  <!-- Animated status pills -->
+  <g transform="translate(250, 180)">
+    <rect x="0" y="0" width="176" height="32" rx="16" fill="#223A2E" stroke="#81B29A" stroke-opacity="0.45" stroke-width="1"/>
+    <circle cx="18" cy="16" r="4" fill="#81B29A">
+      <animate attributeName="opacity" values="1;0.35;1" dur="2.2s" repeatCount="indefinite"/>
+    </circle>
+    <text x="30" y="20" fill="#81B29A" class="pill-text">100% Offline &amp; FOSS</text>
+
+    <rect x="190" y="0" width="198" height="32" rx="16" fill="#4B251B" stroke="#E07A5F" stroke-opacity="0.45" stroke-width="1"/>
+    <circle cx="208" cy="16" r="4" fill="#E07A5F">
+      <animate attributeName="opacity" values="1;0.35;1" dur="2.2s" begin="0.7s" repeatCount="indefinite"/>
+    </circle>
+    <text x="220" y="20" fill="#F4EDE8" class="pill-text">Mindful Pause &amp; Limits</text>
+
+    <rect x="402" y="0" width="212" height="32" rx="16" fill="#4A3B28" stroke="#E8C59A" stroke-opacity="0.45" stroke-width="1"/>
+    <circle cx="420" cy="16" r="4" fill="#E8C59A">
+      <animate attributeName="opacity" values="1;0.35;1" dur="2.2s" begin="1.4s" repeatCount="indefinite"/>
+    </circle>
+    <text x="432" y="20" fill="#E8C59A" class="pill-text">Glance Widgets &amp; Prayer</text>
+  </g>
+</svg>

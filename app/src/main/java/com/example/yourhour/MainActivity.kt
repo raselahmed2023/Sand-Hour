@@ -35,31 +35,64 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import java.time.LocalDate
+import com.example.yourhour.ui.components.BedtimeSettingsDialog
 import com.example.yourhour.ui.components.MonitoringStatusDialog
+import com.example.yourhour.ui.components.OverlayPrivacyDialog
+import com.example.yourhour.ui.components.PrayerSettingsDialog
 import com.example.yourhour.ui.components.SettingsDialog
 import com.example.yourhour.ui.screens.*
-import com.example.yourhour.ui.theme.YourHourTheme
+import com.example.yourhour.ui.theme.SandHourTheme
+import com.example.yourhour.widgets.WidgetIntentFactory
 
 class MainActivity : ComponentActivity() {
+    private var viewModelRef: SandHourViewModel? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val viewModel = ViewModelProvider(this)[YourHourViewModel::class.java]
+        val viewModel = ViewModelProvider(this)[SandHourViewModel::class.java]
+        viewModelRef = viewModel
+        handleIntentAction(intent, viewModel)
         setContent {
-            YourHourTheme {
-                YourHourApp(viewModel = viewModel)
+            SandHourTheme {
+                SandHourApp(viewModel = viewModel)
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        viewModelRef?.let { handleIntentAction(intent, it) }
+    }
+
+    private fun handleIntentAction(intent: Intent?, viewModel: SandHourViewModel) {
+        if (intent == null) return
+        if (intent.getBooleanExtra(NotificationHelper.EXTRA_OPEN_TOMORROW_TOP3, false)) {
+            intent.removeExtra(NotificationHelper.EXTRA_OPEN_TOMORROW_TOP3)
+            viewModel.openTomorrowTop3Planner()
+            return
+        }
+        val tabName = intent.getStringExtra(WidgetIntentFactory.EXTRA_OPEN_TAB)
+        val autoStartFocus = intent.getBooleanExtra(WidgetIntentFactory.EXTRA_AUTO_START_FOCUS, false)
+        if (tabName != null || autoStartFocus) {
+            intent.removeExtra(WidgetIntentFactory.EXTRA_OPEN_TAB)
+            intent.removeExtra(WidgetIntentFactory.EXTRA_AUTO_START_FOCUS)
+            viewModel.handleWidgetNavigation(tabName, autoStartFocus)
         }
     }
 }
 
 @Composable
-fun YourHourApp(viewModel: YourHourViewModel) {
+fun SandHourApp(viewModel: SandHourViewModel) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val hasUsagePermission by viewModel.hasUsagePermission.collectAsState()
     val hasNotifPermission by viewModel.hasNotificationPermission.collectAsState()
+    val hasOverlayPermission by viewModel.hasOverlayPermission.collectAsState()
+    val appSettings by viewModel.appSettings.collectAsState()
     val selectedTab by viewModel.selectedTab.collectAsState()
     val lifeSection by viewModel.lifeSection.collectAsState()
 
@@ -75,10 +108,46 @@ fun YourHourApp(viewModel: YourHourViewModel) {
 
     val focusState by viewModel.focusState.collectAsState()
     val todos by viewModel.todos.collectAsState()
+    val challenges by viewModel.challenges.collectAsState()
+    val todayMood by viewModel.todayMood.collectAsState()
+    val moodInsight by viewModel.moodInsight.collectAsState()
+    val prayerUiState by viewModel.prayerUiState.collectAsState()
+    val isBedtimeActive by viewModel.isBedtimeActive.collectAsState()
+    val showTomorrowTop3Dialog by viewModel.showTomorrowTop3Dialog.collectAsState()
+
+    val bedtimeWindowLabel = remember(appSettings) {
+        BedtimeLogic.formatWindow(
+            appSettings.bedtimeStartHour,
+            appSettings.bedtimeStartMinute,
+            appSettings.bedtimeEndHour,
+            appSettings.bedtimeEndMinute
+        )
+    }
 
     var askedNotificationOnce by rememberSaveable { mutableStateOf(false) }
     var showMonitoringDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showOverlayPrivacyDialog by remember { mutableStateOf(false) }
+    var showPrayerSettingsDialog by remember { mutableStateOf(false) }
+    var showBedtimeSettingsDialog by remember { mutableStateOf(false) }
+
+    val handleMindfulPauseToggle: (Boolean) -> Unit = { enabled ->
+        if (enabled && !hasOverlayPermission) {
+            viewModel.setPendingOverlayFeature("pause")
+            showOverlayPrivacyDialog = true
+        } else {
+            viewModel.setMindfulPauseEnabled(enabled)
+        }
+    }
+
+    val handleFloatingPillToggle: (Boolean) -> Unit = { enabled ->
+        if (enabled && !hasOverlayPermission) {
+            viewModel.setPendingOverlayFeature("pill")
+            showOverlayPrivacyDialog = true
+        } else {
+            viewModel.setFloatingPillEnabled(enabled)
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val homeListState = rememberLazyListState()
@@ -91,6 +160,30 @@ fun YourHourApp(viewModel: YourHourViewModel) {
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         viewModel.updateNotificationPermission(granted)
+    }
+
+    val backupExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportBackup(uri)
+        }
+    }
+
+    val backupRestoreLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.restoreBackup(uri)
+        }
+    }
+
+    val csvExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportCsvStats(uri)
+        }
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -166,17 +259,26 @@ fun YourHourApp(viewModel: YourHourViewModel) {
             when (tab) {
                 AppTab.HOME -> HomeScreen(
                     state = usageState,
+                    todayMood = todayMood,
+                    isBedtimeActive = isBedtimeActive,
+                    bedtimeWindowLabel = bedtimeWindowLabel,
                     listState = homeListState,
                     onSelectDay = viewModel::selectHomeDay,
                     onToggleShowAllApps = viewModel::toggleShowAllHomeApps,
+                    onSaveMood = viewModel::saveTodayMood,
+                    onPlanTomorrowTop3 = viewModel::openTomorrowTop3Planner,
                     onOpenNotifications = { showMonitoringDialog = true },
                     onOpenSettings = { showSettingsDialog = true }
                 )
                 AppTab.STATS -> StatsScreen(
                     state = usageState,
                     goalHours = savedGoalHours,
+                    todayMood = todayMood,
+                    moodInsight = moodInsight,
                     listState = statsListState,
-                    onRefresh = viewModel::refreshUsageStats
+                    onRefresh = viewModel::refreshUsageStats,
+                    onToggleFullTimeline = viewModel::toggleShowFullTimeline,
+                    onSaveMood = viewModel::saveTodayMood
                 )
                 AppTab.GOALS -> GoalsScreen(
                     appUsageList = usageState.appUsageList,
@@ -184,11 +286,22 @@ fun YourHourApp(viewModel: YourHourViewModel) {
                     savedGoalHours = savedGoalHours,
                     draftGoalHours = draftGoalHours,
                     appLimits = appLimits,
+                    challenges = challenges,
+                    appSettings = appSettings,
+                    hasOverlayPermission = hasOverlayPermission,
                     listState = goalsListState,
                     onDraftGoalChange = viewModel::updateDraftGoalHours,
                     onSaveGoal = viewModel::saveDailyGoal,
                     onSaveAppLimit = viewModel::saveAppLimit,
-                    onClearAppLimit = viewModel::clearAppLimit
+                    onClearAppLimit = viewModel::clearAppLimit,
+                    onToggleChallenge = viewModel::toggleChallenge,
+                    onCheckInChallenge = viewModel::markChallengeTodayDone,
+                    onToggleMindfulPause = handleMindfulPauseToggle,
+                    onToggleFloatingPill = handleFloatingPillToggle,
+                    onRequestOverlayPermission = {
+                        viewModel.setPendingOverlayFeature(null)
+                        showOverlayPrivacyDialog = true
+                    }
                 )
                 AppTab.FOCUS -> FocusScreen(
                     state = focusState,
@@ -204,16 +317,24 @@ fun YourHourApp(viewModel: YourHourViewModel) {
                     morningHabits = viewModel.morningHabits,
                     customHabits = customHabits,
                     prayers = viewModel.prayers,
+                    prayerUiState = prayerUiState,
                     habitDoneStates = habitDoneStates,
                     habitStreaks = habitStreaks,
                     currentDate = currentDate,
                     habitsListState = habitsListState,
                     onToggleHabit = viewModel::toggleHabit,
                     onTogglePrayer = viewModel::togglePrayer,
+                    onOpenPrayerSettings = { showPrayerSettingsDialog = true },
                     onAddCustomHabit = viewModel::addCustomHabit,
                     onDeleteCustomHabit = viewModel::deleteCustomHabit,
                     todos = todos,
                     todosListState = todosListState,
+                    isBedtimeActive = isBedtimeActive,
+                    bedtimeWindowLabel = bedtimeWindowLabel,
+                    showTomorrowTop3Dialog = showTomorrowTop3Dialog,
+                    onOpenTomorrowTop3Dialog = viewModel::openTomorrowTop3Planner,
+                    onDismissTomorrowTop3Dialog = viewModel::dismissTomorrowTop3Planner,
+                    onAddTomorrowTop3 = viewModel::addTomorrowTop3Todos,
                     onAddTodo = viewModel::addTodo,
                     onToggleTodoDone = viewModel::toggleTodoDone,
                     onDeleteTodo = viewModel::deleteTodo
@@ -251,12 +372,60 @@ fun YourHourApp(viewModel: YourHourViewModel) {
         }
 
         SettingsDialog(
+            appSettings = appSettings,
+            hasOverlayPermission = hasOverlayPermission,
+            onToggleMindfulPause = handleMindfulPauseToggle,
+            onToggleFloatingPill = handleFloatingPillToggle,
+            onOpenOverlaySettings = {
+                viewModel.setPendingOverlayFeature(null)
+                showOverlayPrivacyDialog = true
+            },
+            onOpenPrayerSettings = { showPrayerSettingsDialog = true },
+            onOpenBedtimeSettings = { showBedtimeSettingsDialog = true },
+            onExportJsonBackup = {
+                backupExportLauncher.launch("sandhour-backup-${LocalDate.now()}.json")
+            },
+            onRestoreJsonBackup = {
+                backupRestoreLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+            },
+            onExportCsvStats = {
+                csvExportLauncher.launch("sandhour-stats-${LocalDate.now()}.csv")
+            },
             onOpenUsageAccess = {
                 context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
             },
             onOpenExactAlarmSettings = openExactAlarm,
             onRefreshUsage = viewModel::refreshUsageStats,
             onDismiss = { showSettingsDialog = false }
+        )
+    }
+
+    if (showPrayerSettingsDialog) {
+        PrayerSettingsDialog(
+            appSettings = appSettings,
+            onSave = viewModel::updatePrayerSettings,
+            onDismiss = { showPrayerSettingsDialog = false }
+        )
+    }
+
+    if (showBedtimeSettingsDialog) {
+        BedtimeSettingsDialog(
+            appSettings = appSettings,
+            onSave = viewModel::updateBedtimeSettings,
+            onDismiss = { showBedtimeSettingsDialog = false }
+        )
+    }
+
+    if (showOverlayPrivacyDialog) {
+        OverlayPrivacyDialog(
+            onOpenOverlaySettings = {
+                showOverlayPrivacyDialog = false
+                context.startActivity(PermissionUtils.createOverlaySettingsIntent(context))
+            },
+            onContinueWithoutOverlay = {
+                viewModel.setPendingOverlayFeature(null)
+                showOverlayPrivacyDialog = false
+            }
         )
     }
 }

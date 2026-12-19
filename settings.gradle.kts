@@ -22,5 +22,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "YourHour"
+rootProject.name = "SandHour"
 include(":app")

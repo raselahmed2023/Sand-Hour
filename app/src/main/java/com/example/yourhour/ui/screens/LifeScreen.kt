@@ -33,8 +33,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.yourhour.CustomHabit
 import com.example.yourhour.LifeSection
+import com.example.yourhour.PrayerUiState
 import com.example.yourhour.R
 import com.example.yourhour.TodoItem
+import com.example.yourhour.ui.components.BedtimeWindDownCard
 import com.example.yourhour.ui.components.TimePickerColumn
 import com.example.yourhour.ui.theme.CalmSage
 import java.time.LocalDate
@@ -48,16 +50,24 @@ fun LifeScreen(
     morningHabits: List<CustomHabit>,
     customHabits: List<CustomHabit>,
     prayers: List<String>,
+    prayerUiState: PrayerUiState,
     habitDoneStates: Map<String, Boolean>,
     habitStreaks: Map<String, Int>,
     currentDate: LocalDate,
     habitsListState: LazyListState,
     onToggleHabit: (String) -> Unit,
     onTogglePrayer: (String) -> Unit,
+    onOpenPrayerSettings: () -> Unit,
     onAddCustomHabit: (emoji: String, name: String) -> Unit,
     onDeleteCustomHabit: (String) -> Unit,
     todos: List<TodoItem>,
     todosListState: LazyListState,
+    isBedtimeActive: Boolean,
+    bedtimeWindowLabel: String,
+    showTomorrowTop3Dialog: Boolean,
+    onOpenTomorrowTop3Dialog: () -> Unit,
+    onDismissTomorrowTop3Dialog: () -> Unit,
+    onAddTomorrowTop3: (List<String>) -> Unit,
     onAddTodo: (title: String, hour12: Int, minute: Int, amPm: String) -> Unit,
     onToggleTodoDone: (TodoItem) -> Unit,
     onDeleteTodo: (TodoItem) -> Unit
@@ -147,6 +157,7 @@ fun LifeScreen(
                         morningHabits = morningHabits,
                         customHabits = customHabits,
                         prayers = prayers,
+                        prayerUiState = prayerUiState,
                         doneStates = habitDoneStates,
                         streaks = habitStreaks,
                         currentDate = currentDate,
@@ -155,6 +166,7 @@ fun LifeScreen(
                         onShowAddDialog = { showAddHabitDialog = it },
                         onToggleHabit = onToggleHabit,
                         onTogglePrayer = onTogglePrayer,
+                        onOpenPrayerSettings = onOpenPrayerSettings,
                         onAddCustomHabit = onAddCustomHabit,
                         onDeleteCustomHabit = onDeleteCustomHabit
                     )
@@ -164,6 +176,9 @@ fun LifeScreen(
                         primaryAccent = primaryAccent,
                         secondaryAccent = secondaryAccent,
                         cardBg = cardBg,
+                        isBedtimeActive = isBedtimeActive,
+                        bedtimeWindowLabel = bedtimeWindowLabel,
+                        onOpenTomorrowTop3 = onOpenTomorrowTop3Dialog,
                         showAddDialog = showAddTodoDialog,
                         onShowAddDialog = { showAddTodoDialog = it },
                         onAddTodo = onAddTodo,
@@ -174,6 +189,13 @@ fun LifeScreen(
             }
         }
     }
+
+    if (showTomorrowTop3Dialog) {
+        TomorrowTop3Dialog(
+            onSaveTop3 = onAddTomorrowTop3,
+            onDismiss = onDismissTomorrowTop3Dialog
+        )
+    }
 }
 
 @Composable
@@ -183,6 +205,9 @@ private fun TodosContent(
     primaryAccent: Color,
     secondaryAccent: Color,
     cardBg: Color,
+    isBedtimeActive: Boolean,
+    bedtimeWindowLabel: String,
+    onOpenTomorrowTop3: () -> Unit,
     showAddDialog: Boolean,
     onShowAddDialog: (Boolean) -> Unit,
     onAddTodo: (title: String, hour12: Int, minute: Int, amPm: String) -> Unit,
@@ -209,6 +234,16 @@ private fun TodosContent(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        if (isBedtimeActive) {
+            item(key = "bedtime_winddown_life") {
+                BedtimeWindDownCard(
+                    windowLabel = bedtimeWindowLabel,
+                    cardBg = cardBg,
+                    onPlanTomorrowTop3 = onOpenTomorrowTop3
+                )
+            }
+        }
+
         item(key = "todo_header") {
             Row(
                 modifier = Modifier
@@ -481,4 +516,64 @@ private fun TodosContent(
             }
         )
     }
+}
+
+@Composable
+private fun TomorrowTop3Dialog(
+    onSaveTop3: (List<String>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var task1 by remember { mutableStateOf("") }
+    var task2 by remember { mutableStateOf("") }
+    var task3 by remember { mutableStateOf("") }
+    val hasAny = task1.isNotBlank() || task2.isNotBlank() || task3.isNotBlank()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
+        title = { Text("🌙 Tomorrow's Top 3", fontWeight = FontWeight.ExtraBold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Write up to 3 priorities for tomorrow so your mind can rest tonight. Morning reminders are scheduled at 8 AM, 10 AM, and 1 PM.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = task1,
+                    onValueChange = { task1 = it },
+                    label = { Text("Priority #1 (8:00 AM)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = task2,
+                    onValueChange = { task2 = it },
+                    label = { Text("Priority #2 (10:00 AM)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = task3,
+                    onValueChange = { task3 = it },
+                    label = { Text("Priority #3 (1:00 PM)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = hasAny,
+                onClick = { onSaveTop3(listOf(task1, task2, task3)) }
+            ) {
+                Text("Save Top 3")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }

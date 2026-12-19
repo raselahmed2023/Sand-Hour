@@ -4,6 +4,7 @@ import android.app.usage.UsageEvents
 import android.app.usage.UsageStats
 import android.app.usage.UsageStatsManager
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import java.util.Calendar
@@ -41,7 +42,9 @@ internal data class UsageEventRecord(
     enum class Kind {
         APP_FOREGROUND,
         APP_BACKGROUND,
-        SCREEN_OFF_OR_LOCKED
+        SCREEN_OFF_OR_LOCKED,
+        SCREEN_ON_OR_UNLOCKED,
+        KEYGUARD_UNLOCKED
     }
 }
 
@@ -116,6 +119,8 @@ object UsageStatsCalculator {
                     }
                     openApps.clear()
                 }
+                UsageEventRecord.Kind.SCREEN_ON_OR_UNLOCKED,
+                UsageEventRecord.Kind.KEYGUARD_UNLOCKED -> Unit
             }
         }
 
@@ -271,6 +276,79 @@ object UsageStatsCalculator {
         )
     }
 
+    fun getTodayTimeline(context: Context): List<TimelineSession> {
+        val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+        val pm = context.packageManager
+        val (dayStart, dayEnd) = dayRange(daysAgo = 0)
+        val now = minOf(dayEnd, System.currentTimeMillis())
+        val records = queryEventRecords(usm, dayStart - 6 * 3_600_000L, now)
+        val labelCache = mutableMapOf<String, String>()
+        return TimelineBuilder.buildTimeline(
+            events = records,
+            dayStartMs = dayStart,
+            dayEndMs = now,
+            appNameResolver = { pkg ->
+                labelCache.getOrPut(pkg) { resolveAppLabel(pm, pkg) }
+            }
+        )
+    }
+
+    fun getPickupSummaryForDay(
+        context: Context,
+        daysAgo: Int = 0,
+        broadcastUnlocksMs: List<Long> = emptyList()
+    ): PickupSummary {
+        val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+        val (dayStart, dayEnd) = dayRange(daysAgo = daysAgo)
+        val now = if (daysAgo == 0) minOf(dayEnd, System.currentTimeMillis()) else dayEnd
+        val records = queryEventRecords(usm, dayStart - 6 * 3_600_000L, now)
+        return PickupAnalyzer.analyzeDay(
+            events = records,
+            broadcastUnlocksMs = broadcastUnlocksMs,
+            dayStartMs = dayStart,
+            dayEndMs = now
+        )
+    }
+
+    fun getMorningSocialUsageMillis(context: Context): Long {
+        val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+        val pm = context.packageManager
+        val now = System.currentTimeMillis()
+        val morningStart = todayTimeMillis(4, 0)
+        val morningEnd = minOf(todayTimeMillis(10, 0), now)
+        if (morningEnd <= morningStart) return 0L
+
+        val records = queryEventRecords(usm, morningStart - 3_600_000L, morningEnd)
+        val socialRecords = records.filter { rec ->
+            rec.kind != UsageEventRecord.Kind.APP_FOREGROUND && rec.kind != UsageEventRecord.Kind.APP_BACKGROUND ||
+                isSocialApp(pm, rec.packageName)
+        }
+        return computeWindowDuration(socialRecords, morningStart, morningEnd)
+    }
+
+    private fun isSocialApp(pm: PackageManager, packageName: String): Boolean {
+        if (packageName.isBlank()) return false
+        try {
+            val info = pm.getApplicationInfo(packageName, 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && info.category == ApplicationInfo.CATEGORY_SOCIAL) {
+                return true
+            }
+        } catch (_: Exception) {
+            // Fall through to offline package heuristic
+        }
+        val lower = packageName.lowercase()
+        return lower.contains("instagram") ||
+            lower.contains("facebook") ||
+            lower.contains("twitter") ||
+            lower.contains("x.android") ||
+            lower.contains("tiktok") ||
+            lower.contains("musically") ||
+            lower.contains("snapchat") ||
+            lower.contains("reddit") ||
+            lower.contains("threads") ||
+            lower.contains("pinterest")
+    }
+
     private fun queryExactWindowMillis(
         usm: UsageStatsManager,
         startMs: Long,
@@ -278,10 +356,19 @@ object UsageStatsCalculator {
     ): Long {
         if (endMs <= startMs) return 0L
         val lookbackMs = startMs - 6 * 3_600_000L
-        val records = mutableListOf<UsageEventRecord>()
+        val records = queryEventRecords(usm, lookbackMs, endMs)
+        return computeWindowDuration(records, startMs, endMs)
+    }
 
+    private fun queryEventRecords(
+        usm: UsageStatsManager,
+        startMs: Long,
+        endMs: Long
+    ): List<UsageEventRecord> {
+        if (endMs <= startMs) return emptyList()
+        val records = mutableListOf<UsageEventRecord>()
         try {
-            val events = usm.queryEvents(lookbackMs, endMs)
+            val events = usm.queryEvents(startMs, endMs)
             val event = UsageEvents.Event()
             val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 UsageEvents.Event.ACTIVITY_RESUMED
@@ -303,6 +390,8 @@ object UsageStatsCalculator {
                     bgType -> UsageEventRecord.Kind.APP_BACKGROUND
                     UsageEvents.Event.SCREEN_NON_INTERACTIVE,
                     UsageEvents.Event.KEYGUARD_SHOWN -> UsageEventRecord.Kind.SCREEN_OFF_OR_LOCKED
+                    UsageEvents.Event.SCREEN_INTERACTIVE -> UsageEventRecord.Kind.SCREEN_ON_OR_UNLOCKED
+                    UsageEvents.Event.KEYGUARD_HIDDEN -> UsageEventRecord.Kind.KEYGUARD_UNLOCKED
                     else -> null
                 }
                 if (kind != null) {
@@ -316,10 +405,55 @@ object UsageStatsCalculator {
                 }
             }
         } catch (_: SecurityException) {
-            return 0L
+            return emptyList()
         }
+        return records
+    }
 
-        return computeWindowDuration(records, startMs, endMs)
+    internal data class ForegroundAppProbe(
+        val packageName: String?,
+        val sessionStartMs: Long,
+        val screenLockedOrOff: Boolean
+    )
+
+    internal fun probeForegroundApp(
+        context: Context,
+        startMs: Long,
+        endMs: Long,
+        initialPkg: String? = null,
+        initialStartMs: Long = endMs
+    ): ForegroundAppProbe {
+        val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+        val records = queryEventRecords(usm, startMs, endMs).sortedBy { it.timeStamp }
+        var activePkg: String? = initialPkg
+        var activeStart = initialStartMs
+        var screenOff = false
+
+        records.forEach { ev ->
+            when (ev.kind) {
+                UsageEventRecord.Kind.APP_FOREGROUND -> {
+                    screenOff = false
+                    if (ev.packageName.isNotBlank() && activePkg != ev.packageName) {
+                        activePkg = ev.packageName
+                        activeStart = ev.timeStamp
+                    }
+                }
+                UsageEventRecord.Kind.APP_BACKGROUND -> {
+                    if (activePkg == ev.packageName) {
+                        activePkg = null
+                    }
+                }
+                UsageEventRecord.Kind.SCREEN_OFF_OR_LOCKED -> {
+                    activePkg = null
+                    screenOff = true
+                }
+                UsageEventRecord.Kind.SCREEN_ON_OR_UNLOCKED,
+                UsageEventRecord.Kind.KEYGUARD_UNLOCKED -> {
+                    screenOff = false
+                }
+            }
+        }
+        return ForegroundAppProbe(activePkg, activeStart, screenOff)
     }
 
     private fun dayRange(daysAgo: Int): Pair<Long, Long> {

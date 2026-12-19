@@ -33,7 +33,7 @@ private val CozyDarkColorScheme = darkColorScheme(
 )
 
 @Composable
-fun YourHourTheme(
+fun SandHourTheme(
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
