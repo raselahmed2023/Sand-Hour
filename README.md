@@ -4,16 +4,16 @@
 
 <br/>
 
-<a href="https://github.com/raselahmed2023/yourHour">
+<a href="https://github.com/raselahmed2023/Sand-Hour">
   <img src="https://readme-typing-svg.demolab.com?font=Inter&weight=600&size=18&duration=3200&pause=900&color=E8C59A&center=true&vCenter=true&width=640&height=42&lines=100%25+Offline+Mindful+Screen+Time+%26+App+Limits;Take+a+Breath+Overlay+%26+Floating+Timer+Pill;3D+Flip+Pomodoro+Clock+%26+Jetpack+Glance+Widgets;Astronomical+Prayer+Times+%26+Mood+Insights" alt="Sand Hour Animated Tagline" />
 </a>
 
 <p>
-  <a href="https://github.com/raselahmed2023/yourHour/actions/workflows/android-ci.yml">
-    <img src="https://github.com/raselahmed2023/yourHour/actions/workflows/android-ci.yml/badge.svg" alt="Android CI" />
+  <a href="https://github.com/raselahmed2023/Sand-Hour/actions/workflows/android-ci.yml">
+    <img src="https://github.com/raselahmed2023/Sand-Hour/actions/workflows/android-ci.yml/badge.svg" alt="Android CI" />
   </a>
-  <a href="https://github.com/raselahmed2023/yourHour/releases">
-    <img src="https://img.shields.io/github/v/release/raselahmed2023/yourHour?style=for-the-badge&color=E07A5F&labelColor=1B1817" alt="Latest Release" />
+  <a href="https://github.com/raselahmed2023/Sand-Hour/releases">
+    <img src="https://img.shields.io/github/v/release/raselahmed2023/Sand-Hour?style=for-the-badge&color=E07A5F&labelColor=1B1817" alt="Latest Release" />
   </a>
   <a href="https://kotlinlang.org">
     <img src="https://img.shields.io/badge/Kotlin-2.2.10-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white&labelColor=1B1817" alt="Kotlin 2.2.10" />
@@ -274,7 +274,7 @@ Transient daily notification deduplication and same-day unlock timestamp files (
 ## 📦 Download & Build
 
 ### Download Prebuilt APK
-Grab the latest release APK from the [GitHub Releases](https://github.com/raselahmed2023/yourHour/releases) page.
+Grab the latest release APK from the [GitHub Releases](https://github.com/raselahmed2023/Sand-Hour/releases) page.
 
 ### F-Droid / IzzyOnDroid Readiness
 - **100% FOSS Dependencies:** Uses only Kotlin stdlib, Jetpack Compose, Material 3, DataStore, Jetpack Glance, and WorkManager — zero Google Play Services, Firebase, or crash/analytics SDKs.
