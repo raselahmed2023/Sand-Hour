@@ -16,6 +16,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.yourhour.AppTab
+import com.example.yourhour.LifeSection
 import com.example.yourhour.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,17 +41,22 @@ object WidgetPalette {
 object WidgetIntentFactory {
     const val EXTRA_OPEN_TAB = "extra_open_tab"
     const val EXTRA_AUTO_START_FOCUS = "extra_auto_start_focus"
+    const val EXTRA_LIFE_SECTION = "extra_life_section"
 
     fun launchTabIntent(
         context: Context,
         tab: AppTab,
-        autoStartFocus: Boolean = false
+        autoStartFocus: Boolean = false,
+        lifeSection: LifeSection? = null
     ): Intent {
         return Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(EXTRA_OPEN_TAB, tab.name)
             if (autoStartFocus) {
                 putExtra(EXTRA_AUTO_START_FOCUS, true)
+            }
+            if (lifeSection != null) {
+                putExtra(EXTRA_LIFE_SECTION, lifeSection.name)
             }
         }
     }

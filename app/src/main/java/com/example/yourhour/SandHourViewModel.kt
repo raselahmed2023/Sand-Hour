@@ -2,13 +2,15 @@ package com.example.yourhour
 
 import android.app.Application
 import android.net.Uri
-import android.os.SystemClock
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.yourhour.widgets.WidgetSyncHelper
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -18,12 +20,20 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Calendar
 import java.util.Locale
@@ -80,6 +90,22 @@ data class FocusUiState(
     val clockSeconds: String = "00",
     val dateLabel: String = ""
 ) {
+    internal fun toSnapshot() = FocusSnapshot(
+        isWorkSession = isWorkSession,
+        isRunning = isRunning,
+        remainingSeconds = remainingSeconds,
+        totalSeconds = totalSeconds,
+        sessionCount = sessionCount
+    )
+
+    internal fun withSnapshot(snapshot: FocusSnapshot) = copy(
+        isWorkSession = snapshot.isWorkSession,
+        isRunning = snapshot.isRunning,
+        totalSeconds = snapshot.totalSeconds,
+        remainingSeconds = snapshot.remainingSeconds,
+        sessionCount = snapshot.sessionCount
+    )
+
     companion object {
         const val WORK_SECONDS = 25 * 60
         const val SHORT_BREAK_SECONDS = 5 * 60
@@ -134,6 +160,12 @@ class SandHourViewModel(application: Application) : AndroidViewModel(application
     private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarMessages: SharedFlow<String> = _snackbarMessages.asSharedFlow()
 
+    /** Clocks and countdowns only need to tick while someone can see them. */
+    private val isForeground = MutableStateFlow(false)
+
+    /** Conflated, so refreshes run one at a time and extra requests collapse into a single rerun. */
+    private val refreshRequests = Channel<Unit>(Channel.CONFLATED)
+
     // ── Screen Time & Stats ────────────────────────────────────────
     private val _usageState = MutableStateFlow(UsageUiState())
     val usageState: StateFlow<UsageUiState> = _usageState.asStateFlow()
@@ -148,6 +180,19 @@ class SandHourViewModel(application: Application) : AndroidViewModel(application
 
     val appLimits: StateFlow<Map<String, Long>> = limitManager.allLimitsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    /** Apps used today, plus any app that has a limit, so a limit can always be edited or removed. */
+    val limitableApps: StateFlow<List<AppUsageInfo>> = combine(
+        _usageState.map { it.appUsageList }.distinctUntilChanged(),
+        limitManager.allLimitsFlow
+    ) { usedToday, limits ->
+        val usedPackages = usedToday.map { it.packageName }.toSet()
+        val unused = (limits.keys - usedPackages).map { pkg ->
+            AppUsageInfo(UsageStatsCalculator.resolveAppLabel(appContext.packageManager, pkg), pkg, usageTime = 0L)
+        }
+        usedToday + unused.sortedBy { it.appName.lowercase() }
+    }.flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     // ── Habits & Prayers ───────────────────────────────────────────
     val morningHabits: List<CustomHabit> = listOf(
@@ -257,15 +302,7 @@ class SandHourViewModel(application: Application) : AndroidViewModel(application
 
     // ── Focus Timer & Clock ────────────────────────────────────────
     private val _focusState = MutableStateFlow(
-        FocusSnapshotStore.load(appContext).let { snap ->
-            FocusUiState(
-                isWorkSession = snap.isWorkSession,
-                isRunning = false,
-                totalSeconds = snap.totalSeconds,
-                remainingSeconds = snap.remainingSeconds,
-                sessionCount = snap.sessionCount
-            )
-        }
+        FocusUiState().withSnapshot(FocusSnapshotStore.load(appContext))
     )
     val focusState: StateFlow<FocusUiState> = _focusState.asStateFlow()
     private var timerJob: Job? = null
@@ -320,20 +357,23 @@ class SandHourViewModel(application: Application) : AndroidViewModel(application
                 }
             }
         }
-        startClockAndDateTicker()
-        WidgetSyncHelper.schedulePeriodicRefresh(appContext)
-        if (_hasUsagePermission.value) {
-            refreshUsageStats()
+        viewModelScope.launch {
+            for (request in refreshRequests) loadUsageStats()
         }
+        startClockAndDateTicker()
+        resumeFocusCountdown()
+        WidgetSyncHelper.schedulePeriodicRefresh(appContext)
     }
 
     private fun startClockAndDateTicker() {
         viewModelScope.launch {
             val dateFormatter = DateTimeFormatter.ofPattern("EEEE · MMM d, yyyy", Locale.getDefault())
             while (true) {
+                isForeground.first { it }
                 val now = LocalDate.now()
                 if (_currentDate.value != now) {
                     _currentDate.value = now
+                    refreshUsageStats()
                 }
                 val cal = Calendar.getInstance()
                 val minuteOfDay = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
@@ -353,11 +393,15 @@ class SandHourViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun onAppStopped() {
+        isForeground.value = false
+    }
+
     fun onAppResumed() {
+        isForeground.value = true
         val usageGranted = PermissionUtils.hasUsageStatsPermission(appContext)
         val notifGranted = PermissionUtils.hasNotificationPermission(appContext)
         val overlayGranted = PermissionUtils.hasOverlayPermission(appContext)
-        val newlyGrantedUsage = !_hasUsagePermission.value && usageGranted
         _hasUsagePermission.value = usageGranted
         _hasNotificationPermission.value = notifGranted
         _hasOverlayPermission.value = overlayGranted
@@ -377,9 +421,7 @@ class SandHourViewModel(application: Application) : AndroidViewModel(application
         }
         if (usageGranted) {
             PermissionUtils.startMonitoringServiceSafely(appContext)
-            if (newlyGrantedUsage || _usageState.value.appUsageList.isEmpty()) {
-                refreshUsageStats()
-            }
+            refreshUsageStats()
         }
     }
 
@@ -398,103 +440,117 @@ class SandHourViewModel(application: Application) : AndroidViewModel(application
     fun refreshUsageStats() {
         if (!PermissionUtils.hasUsageStatsPermission(appContext)) return
         _usageState.update { it.copy(isLoading = true) }
-        viewModelScope.launch(Dispatchers.IO) {
-            val todayApps = UsageStatsCalculator.getTodayAppUsageList(appContext)
-            val totalToday = todayApps.sumOf { it.usageTime }
-            val weekly = UsageStatsCalculator.getWeeklyUsage(appContext)
-            val prevWeek = UsageStatsCalculator.getWeeklyUsage(appContext, daysBackOffset = 7)
-            val monthly = UsageStatsCalculator.getMonthlyUsage(appContext)
-            val prevMonth = UsageStatsCalculator.getMonthlyUsage(appContext, daysBackOffset = 30)
-            val yesterday = UsageStatsCalculator.getYesterdayUsageHours(appContext)
-            val yearly = UsageStatsCalculator.getYearlyUsageMillis(appContext)
-            val breakdown = UsageStatsCalculator.getDayBreakdown(appContext)
+        refreshRequests.trySend(Unit)
+    }
 
-            val todayDate = LocalDate.now()
-            val todayPickupSummary = UsageStatsCalculator.getPickupSummaryForDay(
-                context = appContext,
-                daysAgo = 0,
-                broadcastUnlocksMs = PickupTracker.getUnlocksForDate(appContext, todayDate)
-            )
-            val timeline = UsageStatsCalculator.getTodayTimeline(appContext)
-            val morningSocialMillis = UsageStatsCalculator.getMorningSocialUsageMillis(appContext)
+    private suspend fun loadUsageStats() {
+        try {
+            withContext(Dispatchers.IO) { queryUsageStats() }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Log.w("SandHour", "Usage refresh failed", e)
+            _snackbarMessages.emit("Could not refresh screen time")
+        } finally {
+            _usageState.update { it.copy(isLoading = false) }
+        }
+    }
 
-            val existingHistory = dailyHistoryStore.getHistorySnapshot()
-            val last7Snapshots = (6 downTo 0).mapIndexed { idx, daysAgo ->
-                val d = todayDate.minusDays(daysAgo.toLong())
-                val dStr = d.toString()
-                val existing = existingHistory[dStr]
-                if (daysAgo == 0) {
-                    DailyUsageSnapshot(
-                        date = dStr,
-                        screenTimeMillis = totalToday,
-                        pickupCount = todayPickupSummary.pickupCount,
-                        longestBreakMillis = todayPickupSummary.longestBreakMillis
-                    )
-                } else {
-                    val weeklyHours = weekly.getOrNull(idx)?.hours ?: 0f
-                    val screenMs = (weeklyHours * 3_600_000f).toLong().coerceAtLeast(existing?.screenTimeMillis ?: 0L)
-                    val pickupSummary = if ((existing?.pickupCount ?: 0) > 0) {
-                        null
-                    } else {
-                        UsageStatsCalculator.getPickupSummaryForDay(appContext, daysAgo = daysAgo)
-                    }
-                    DailyUsageSnapshot(
-                        date = dStr,
-                        screenTimeMillis = screenMs,
-                        pickupCount = maxOf(existing?.pickupCount ?: 0, pickupSummary?.pickupCount ?: 0),
-                        longestBreakMillis = maxOf(existing?.longestBreakMillis ?: 0L, pickupSummary?.longestBreakMillis ?: 0L)
-                    )
-                }
-            }
-            dailyHistoryStore.upsertDays(last7Snapshots)
+    private suspend fun queryUsageStats() {
+        val todayDate = LocalDate.now()
+        val existingHistory = dailyHistoryStore.getHistorySnapshot()
 
-            val todayHours = TimeMath.millisToFractionalHours(totalToday)
-            val balance = MindfulBalanceCalculator.computeBalance(
-                dailyHours = weekly.takeLast(7).map { it.hours },
-                dailyPickups = last7Snapshots.map { it.pickupCount },
-                todayHours = todayHours,
-                todayPickups = todayPickupSummary.pickupCount
-            )
+        val todayApps = UsageStatsCalculator.getTodayAppUsageList(appContext)
+        val totalToday = todayApps.sumOf { it.usageTime }
+        val dailyTotals = UsageStatsCalculator.backfillFromHistory(
+            totals = UsageStatsCalculator.getDailyTotalsMillis(appContext, days = 60),
+            history = existingHistory,
+            today = todayDate
+        )
+        val weekly = UsageStatsCalculator.toUsagePoints(dailyTotals, todayDate, endDaysAgo = 0, count = 7)
+        val prevWeek = UsageStatsCalculator.toUsagePoints(dailyTotals, todayDate, endDaysAgo = 7, count = 7)
+        val monthly = UsageStatsCalculator.toUsagePoints(dailyTotals, todayDate, endDaysAgo = 0, count = 30)
+        val prevMonth = UsageStatsCalculator.toUsagePoints(dailyTotals, todayDate, endDaysAgo = 30, count = 30)
+        val yesterday = TimeMath.millisToFractionalHours(dailyTotals[1])
+        val yearly = UsageStatsCalculator.getYearlyUsageMillis(appContext)
+        val breakdown = UsageStatsCalculator.getDayBreakdown(appContext)
 
-            val yesterdaySnap = last7Snapshots.getOrNull(5)
-            val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-            challengeManager.evaluateChallenges(
-                today = todayDate,
-                hourOfDay = currentHour,
-                todayTotalMillis = totalToday,
-                todayPickups = todayPickupSummary.pickupCount,
-                morningSocialMillis = morningSocialMillis,
-                yesterdaySnapshot = yesterdaySnap
-            )
+        val todayPickupSummary = UsageStatsCalculator.getPickupSummaryForDay(
+            context = appContext,
+            daysAgo = 0,
+            broadcastUnlocksMs = PickupTracker.getUnlocksForDate(appContext, todayDate)
+        )
+        val timeline = UsageStatsCalculator.getTodayTimeline(appContext)
+        val morningSocialMillis = UsageStatsCalculator.getMorningSocialUsageMillis(appContext)
 
-            _usageState.update { prev ->
-                val last7Count = weekly.takeLast(7).size
-                val clampedSelection = if (last7Count > 0) {
-                    if (prev.selectedDayIndex in 0 until last7Count) prev.selectedDayIndex else last7Count - 1
-                } else {
-                    0
-                }
-                prev.copy(
-                    isLoading = false,
-                    appUsageList = todayApps,
-                    totalTodayMillis = totalToday,
-                    weeklyData = weekly,
-                    prevWeekData = prevWeek,
-                    monthlyData = monthly,
-                    prevMonthData = prevMonth,
-                    yesterdayHours = yesterday,
-                    yearlyMillis = yearly,
-                    dayBreakdown = breakdown,
-                    selectedDayIndex = clampedSelection,
+        val last7Snapshots = (6 downTo 0).map { daysAgo ->
+            val d = todayDate.minusDays(daysAgo.toLong())
+            val dStr = d.toString()
+            val existing = existingHistory[dStr]
+            if (daysAgo == 0) {
+                DailyUsageSnapshot(
+                    date = dStr,
+                    screenTimeMillis = totalToday,
                     pickupCount = todayPickupSummary.pickupCount,
-                    longestBreakMillis = todayPickupSummary.longestBreakMillis,
-                    timelineSessions = timeline,
-                    mindfulBalance = balance,
-                    morningSocialMillis = morningSocialMillis
+                    longestBreakMillis = todayPickupSummary.longestBreakMillis
+                )
+            } else {
+                // A saved count may date from the middle of that day, so always count again
+                val pickupSummary = UsageStatsCalculator.getPickupSummaryForDay(appContext, daysAgo = daysAgo)
+                DailyUsageSnapshot(
+                    date = dStr,
+                    screenTimeMillis = dailyTotals[daysAgo],
+                    pickupCount = maxOf(existing?.pickupCount ?: 0, pickupSummary.pickupCount),
+                    longestBreakMillis = maxOf(existing?.longestBreakMillis ?: 0L, pickupSummary.longestBreakMillis)
                 )
             }
-            WidgetSyncHelper.updateAllWidgets(appContext)
         }
+        dailyHistoryStore.upsertDays(last7Snapshots)
+
+        val todayHours = TimeMath.millisToFractionalHours(totalToday)
+        val balance = MindfulBalanceCalculator.computeBalance(
+            dailyHours = weekly.takeLast(7).map { it.hours },
+            dailyPickups = last7Snapshots.map { it.pickupCount },
+            todayHours = todayHours,
+            todayPickups = todayPickupSummary.pickupCount
+        )
+
+        val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        challengeManager.evaluateChallenges(
+            today = todayDate,
+            hourOfDay = currentHour,
+            todayTotalMillis = totalToday,
+            todayPickups = todayPickupSummary.pickupCount,
+            morningSocialMillis = morningSocialMillis,
+            finishedDays = last7Snapshots.dropLast(1)
+        )
+
+        _usageState.update { prev ->
+            val last7Count = weekly.takeLast(7).size
+            val clampedSelection = if (last7Count > 0) {
+                if (prev.selectedDayIndex in 0 until last7Count) prev.selectedDayIndex else last7Count - 1
+            } else {
+                0
+            }
+            prev.copy(
+                appUsageList = todayApps,
+                totalTodayMillis = totalToday,
+                weeklyData = weekly,
+                prevWeekData = prevWeek,
+                monthlyData = monthly,
+                prevMonthData = prevMonth,
+                yesterdayHours = yesterday,
+                yearlyMillis = yearly,
+                dayBreakdown = breakdown,
+                selectedDayIndex = clampedSelection,
+                pickupCount = todayPickupSummary.pickupCount,
+                longestBreakMillis = todayPickupSummary.longestBreakMillis,
+                timelineSessions = timeline,
+                mindfulBalance = balance,
+                morningSocialMillis = morningSocialMillis
+            )
+        }
+        WidgetSyncHelper.updateAllWidgets(appContext)
     }
 
     fun selectHomeDay(index: Int) {
@@ -652,18 +708,27 @@ class SandHourViewModel(application: Application) : AndroidViewModel(application
             Triple(1, 0, "PM")
         )
         viewModelScope.launch {
+            val settings = appSettingsManager.getSnapshot()
+            val planningDate = BedtimeLogic.planningDate(
+                now = LocalDateTime.now(),
+                bedtimeEnabled = settings.bedtimeEnabled,
+                startHour = settings.bedtimeStartHour,
+                startMinute = settings.bedtimeStartMinute,
+                endHour = settings.bedtimeEndHour,
+                endMinute = settings.bedtimeEndMinute
+            )
+            val dayStartMillis = planningDate.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
             cleaned.forEachIndexed { idx, title ->
                 val (h, m, amPm) = defaultSlots.getOrElse(idx) { Triple(9, 0, "AM") }
                 val timeStr = String.format(Locale.US, "%02d:%02d %s", h, m, amPm)
-                val created = todoManager.addTodo(title, timeStr)
-                ReminderScheduler.scheduleReminder(
-                    context = appContext,
-                    title = created.title,
+                val triggerAt = ReminderScheduler.computeNextTriggerMillis(
+                    nowMillis = maxOf(dayStartMillis, System.currentTimeMillis()),
                     hour12 = h,
                     minute = m,
-                    isPm = amPm == "PM",
-                    requestCode = created.requestCode
+                    isPm = amPm == "PM"
                 )
+                val created = todoManager.addTodo(title, timeStr, triggerAt)
+                ReminderScheduler.scheduleReminder(appContext, created.title, created.requestCode, triggerAt)
             }
             _showTomorrowTop3Dialog.value = false
             _snackbarMessages.emit("Added ${cleaned.size} priority task(s) for tomorrow")
@@ -724,12 +789,13 @@ class SandHourViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun handleWidgetNavigation(tabName: String?, autoStartFocus: Boolean) {
+    fun handleWidgetNavigation(tabName: String?, autoStartFocus: Boolean, lifeSectionName: String? = null) {
         val targetTab = tabName?.let { name -> AppTab.entries.firstOrNull { it.name == name } }
         if (targetTab != null) {
             _selectedTab.value = targetTab
             if (targetTab == AppTab.LIFE) {
-                _lifeSection.value = LifeSection.HABITS
+                _lifeSection.value = LifeSection.entries.firstOrNull { it.name == lifeSectionName }
+                    ?: LifeSection.HABITS
             }
         }
         if (autoStartFocus) {
@@ -739,11 +805,6 @@ class SandHourViewModel(application: Application) : AndroidViewModel(application
                 startFocusTimer()
             }
         }
-    }
-
-    private fun persistFocusAndSyncWidget() {
-        FocusSnapshotStore.save(appContext, _focusState.value)
-        WidgetSyncHelper.requestImmediateRefresh(appContext)
     }
 
     // ── Focus Pomodoro Actions ─────────────────────────────────────
@@ -761,112 +822,60 @@ class SandHourViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun startFocusTimer() {
-        timerJob?.cancel()
-        val startRemaining = _focusState.value.remainingSeconds
-        if (startRemaining <= 0) return
+        if (_focusState.value.remainingSeconds <= 0) return
+        applyFocusSnapshot(FocusTimer.start(appContext, _focusState.value.toSnapshot()))
+        resumeFocusCountdown()
+    }
 
-        val endElapsedMs = SystemClock.elapsedRealtime() + startRemaining * 1_000L
-        _focusState.update { it.copy(isRunning = true) }
-        persistFocusAndSyncWidget()
+    private fun pauseFocusTimer() = stopFocusTimer { it }
+
+    /** Displays the saved run, if any. [FocusTimer]'s alarm finishes it even if this never runs. */
+    private fun resumeFocusCountdown() {
+        timerJob?.cancel()
+        val running = FocusSnapshotStore.load(appContext)
+        if (!running.isRunning) return
+        val endAt = running.endAtEpochMs
 
         timerJob = viewModelScope.launch {
             while (true) {
-                val leftMs = endElapsedMs - SystemClock.elapsedRealtime()
-                val leftSec = ((leftMs + 999L) / 1_000L).toInt().coerceAtLeast(0)
-                if (leftSec != _focusState.value.remainingSeconds) {
-                    _focusState.update { it.copy(remainingSeconds = leftSec) }
+                val now = System.currentTimeMillis()
+                val secondsLeft = FocusLogic.remainingSeconds(endAt, now)
+                _focusState.update { it.copy(remainingSeconds = secondsLeft) }
+                if (secondsLeft <= 0) break
+                if (isForeground.value) {
+                    delay(250L)
+                } else {
+                    withTimeoutOrNull(endAt - now) { isForeground.first { it } }
                 }
-                if (leftSec <= 0) {
-                    onFocusPhaseFinished()
-                    break
-                }
-                delay(250L)
             }
+            FocusTimer.complete(appContext, endAt)
+            val next = FocusSnapshotStore.load(appContext)
+            applyFocusSnapshot(next)
+            _snackbarMessages.emit(
+                if (running.isWorkSession) {
+                    "Focus session #${next.sessionCount} complete!"
+                } else {
+                    "Break complete — ready for Focus!"
+                }
+            )
         }
     }
 
-    private fun pauseFocusTimer() {
+    private fun stopFocusTimer(change: (FocusSnapshot) -> FocusSnapshot) {
         timerJob?.cancel()
         timerJob = null
-        _focusState.update { it.copy(isRunning = false) }
-        persistFocusAndSyncWidget()
+        applyFocusSnapshot(FocusTimer.stop(appContext, change(_focusState.value.toSnapshot())))
     }
 
-    private fun onFocusPhaseFinished() {
-        timerJob = null
-        val prev = _focusState.value
-        val wasWork = prev.isWorkSession
-        val nextCount = if (wasWork) prev.sessionCount + 1 else prev.sessionCount
-        val nextWork = !wasWork
-        val nextDuration = when {
-            nextWork -> FocusUiState.WORK_SECONDS
-            nextCount % 4 == 0 -> FocusUiState.LONG_BREAK_SECONDS
-            else -> FocusUiState.SHORT_BREAK_SECONDS
-        }
-        _focusState.update {
-            it.copy(
-                isRunning = false,
-                isWorkSession = nextWork,
-                sessionCount = nextCount,
-                totalSeconds = nextDuration,
-                remainingSeconds = nextDuration
-            )
-        }
-        persistFocusAndSyncWidget()
-        NotificationHelper.sendFocusCompleteAlert(
-            context = appContext,
-            completedWorkSession = wasWork,
-            sessionCount = nextCount
-        )
-        viewModelScope.launch {
-            val msg = if (wasWork) {
-                "Focus session #$nextCount complete!"
-            } else {
-                "Break complete — ready for Focus!"
-            }
-            _snackbarMessages.emit(msg)
-        }
+    private fun applyFocusSnapshot(snapshot: FocusSnapshot) {
+        _focusState.update { it.withSnapshot(snapshot) }
     }
 
-    fun resetFocusPhase() {
-        pauseFocusTimer()
-        _focusState.update { it.copy(remainingSeconds = it.totalSeconds) }
-        persistFocusAndSyncWidget()
-    }
+    fun resetFocusPhase() = stopFocusTimer { it.copy(remainingSeconds = it.totalSeconds) }
 
-    fun skipFocusPhase() {
-        pauseFocusTimer()
-        val prev = _focusState.value
-        val nextWork = !prev.isWorkSession
-        val nextDuration = when {
-            nextWork -> FocusUiState.WORK_SECONDS
-            (prev.sessionCount.coerceAtLeast(1)) % 4 == 0 -> FocusUiState.LONG_BREAK_SECONDS
-            else -> FocusUiState.SHORT_BREAK_SECONDS
-        }
-        _focusState.update {
-            it.copy(
-                isRunning = false,
-                isWorkSession = nextWork,
-                totalSeconds = nextDuration,
-                remainingSeconds = nextDuration
-            )
-        }
-        persistFocusAndSyncWidget()
-    }
+    fun skipFocusPhase() = stopFocusTimer(FocusLogic::afterSkip)
 
-    fun resetFocusCycle() {
-        pauseFocusTimer()
-        _focusState.update {
-            it.copy(
-                isWorkSession = true,
-                isRunning = false,
-                totalSeconds = FocusUiState.WORK_SECONDS,
-                remainingSeconds = FocusUiState.WORK_SECONDS,
-                sessionCount = 0
-            )
-        }
-        persistFocusAndSyncWidget()
-    }
+    fun resetFocusCycle() = stopFocusTimer { FocusSnapshot() }
 
     // ── Life / To-Do Actions ───────────────────────────────────────
     fun addTodo(title: String, hour12: Int, minute: Int, amPm: String) {
@@ -874,14 +883,18 @@ class SandHourViewModel(application: Application) : AndroidViewModel(application
         if (cleanTitle.isBlank()) return
         val timeStr = String.format(Locale.US, "%02d:%02d %s", hour12, minute, amPm)
         viewModelScope.launch {
-            val created = todoManager.addTodo(cleanTitle, timeStr)
-            val result = ReminderScheduler.scheduleReminder(
-                context = appContext,
-                title = created.title,
+            val triggerAt = ReminderScheduler.computeNextTriggerMillis(
+                nowMillis = System.currentTimeMillis(),
                 hour12 = hour12,
                 minute = minute,
-                isPm = amPm == "PM",
-                requestCode = created.requestCode
+                isPm = amPm == "PM"
+            )
+            val created = todoManager.addTodo(cleanTitle, timeStr, triggerAt)
+            val result = ReminderScheduler.scheduleReminder(
+                appContext,
+                created.title,
+                created.requestCode,
+                triggerAt
             )
             when (result) {
                 AlarmScheduleResult.EXACT ->
@@ -903,14 +916,12 @@ class SandHourViewModel(application: Application) : AndroidViewModel(application
             } else if (todo.reminderTime.isNotBlank()) {
                 val parsed = ReminderScheduler.parseDisplayTime(todo.reminderTime)
                 if (parsed != null) {
-                    ReminderScheduler.scheduleReminder(
-                        context = appContext,
-                        title = todo.title,
-                        hour12 = parsed.first,
-                        minute = parsed.second,
-                        isPm = parsed.third,
-                        requestCode = todo.requestCode
-                    )
+                    val now = System.currentTimeMillis()
+                    // Keep the planned day if it is still ahead, otherwise ring at the next chance
+                    val triggerAt = todo.reminderAtMillis.takeIf { it > now }
+                        ?: ReminderScheduler.computeNextTriggerMillis(now, parsed.first, parsed.second, parsed.third)
+                    todoManager.setReminderTimes(mapOf(todo.id to triggerAt))
+                    ReminderScheduler.scheduleReminder(appContext, todo.title, todo.requestCode, triggerAt)
                 }
             }
         }
@@ -941,6 +952,7 @@ class SandHourViewModel(application: Application) : AndroidViewModel(application
             result.onSuccess { msg ->
                 _customHabits.value = CustomHabitStore.load(appContext)
                 hasUserEditedDraftGoal = false
+                _draftGoalHours.value = goalManager.dailyGoalFlow.first()
                 if (PermissionUtils.hasUsageStatsPermission(appContext)) {
                     refreshUsageStats()
                 }

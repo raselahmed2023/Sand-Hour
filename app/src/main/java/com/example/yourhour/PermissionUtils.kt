@@ -2,6 +2,7 @@ package com.example.yourhour
 
 import android.Manifest
 import android.app.AppOpsManager
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -40,6 +41,24 @@ object PermissionUtils {
             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
             Uri.parse("package:${context.packageName}")
         )
+    }
+
+    /** Some devices lack individual settings screens; fall back to this app's own settings page. */
+    fun openSettingsSafely(context: Context, intent: Intent) {
+        val appDetails = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${context.packageName}")
+        )
+        for (candidate in listOf(intent, appDetails)) {
+            try {
+                context.startActivity(candidate)
+                return
+            } catch (_: ActivityNotFoundException) {
+                // Try the next one
+            } catch (_: SecurityException) {
+                // Try the next one
+            }
+        }
     }
 
     /**

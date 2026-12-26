@@ -1,5 +1,7 @@
 package com.example.yourhour
 
+import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -24,6 +26,41 @@ object BedtimeLogic {
         } else {
             nowMin in startMin until endMin
         }
+    }
+
+    /**
+     * The date on which the bedtime window containing [now] began, or null outside the window.
+     * An overnight window keeps one identity across midnight, so its reminder is sent once per night.
+     */
+    fun windowStartDate(
+        now: LocalDateTime,
+        startHour: Int,
+        startMinute: Int,
+        endHour: Int,
+        endMinute: Int
+    ): LocalDate? {
+        if (!isWithinBedtime(now.hour, now.minute, startHour, startMinute, endHour, endMinute)) return null
+        val start = LocalTime.of(startHour.coerceIn(0, 23), startMinute.coerceIn(0, 59))
+        return if (now.toLocalTime().isBefore(start)) now.toLocalDate().minusDays(1) else now.toLocalDate()
+    }
+
+    /**
+     * The day being planned from the wind-down card. During bedtime that is the day the night ends on,
+     * so planning at 00:30 means the coming morning; at any other time it is the next calendar day.
+     */
+    fun planningDate(
+        now: LocalDateTime,
+        bedtimeEnabled: Boolean,
+        startHour: Int,
+        startMinute: Int,
+        endHour: Int,
+        endMinute: Int
+    ): LocalDate {
+        val nextDay = now.toLocalDate().plusDays(1)
+        if (!bedtimeEnabled) return nextDay
+        val windowStart = windowStartDate(now, startHour, startMinute, endHour, endMinute) ?: return nextDay
+        val isOvernight = startHour * 60 + startMinute > endHour * 60 + endMinute
+        return if (isOvernight) windowStart.plusDays(1) else windowStart
     }
 
     fun formatTime24To12(hour: Int, minute: Int): String {

@@ -13,6 +13,7 @@ import android.content.IntentFilter
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.yourhour.widgets.WidgetSyncHelper
@@ -27,7 +28,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
-import java.util.Calendar
+import java.time.LocalDateTime
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -65,6 +66,19 @@ internal object ServiceAlertFormatter {
         }
     }
 
+    /**
+     * The highest goal threshold reached but not announced yet, or null. A higher alert covers the
+     * lower ones, so jumping straight to 100% does not also send 80% and 50%. The percentage is
+     * rounded down here so an alert never claims a limit that has not been reached.
+     */
+    fun nextGoalThreshold(usedMillis: Long, goalHours: Long, highestSent: Int): Int? {
+        if (goalHours <= 0L) return null
+        val percent = usedMillis.coerceAtLeast(0L) * 100L / (goalHours * 3_600_000L)
+        return GOAL_THRESHOLDS.firstOrNull { percent >= it }?.takeIf { it > highestSent }
+    }
+
+    val GOAL_THRESHOLDS = listOf(100, 80, 50)
+
     fun shouldResetForDate(savedDate: String?, currentDate: String): Boolean {
         return savedDate.isNullOrBlank() || savedDate != currentDate
     }
@@ -77,7 +91,11 @@ class VacationNoticeService : Service() {
     private var overlayJob: Job? = null
     private var collectorsStarted = false
 
+    @Volatile
     private var continuousActiveMinutes = 0
+
+    @Volatile
+    private var screenOffAtElapsedMs = 0L
     private var lastActivityCheckMs = 0L
     private var unlockReceiverRegistered = false
 
@@ -101,30 +119,36 @@ class VacationNoticeService : Service() {
             when (intent.action) {
                 Intent.ACTION_USER_PRESENT -> {
                     PickupTracker.recordUnlock(context.applicationContext, System.currentTimeMillis())
-                    isScreenInteractive = true
-                    ensureOverlayWatcherState()
+                    onScreenOn()
                 }
-                Intent.ACTION_SCREEN_ON -> {
-                    isScreenInteractive = true
-                    ensureOverlayWatcherState()
-                }
+                Intent.ACTION_SCREEN_ON -> onScreenOn()
                 Intent.ACTION_SCREEN_OFF -> {
+                    screenOffAtElapsedMs = SystemClock.elapsedRealtime()
                     isScreenInteractive = false
-                    overlayJob?.cancel()
-                    overlayJob = null
-                    if (::overlayController.isInitialized) {
-                        overlayController.hideAll()
-                    }
+                    ensureOverlayWatcherState()
                 }
             }
         }
+    }
+
+    private fun onScreenOn() {
+        // The minute loop pauses while the phone sleeps, so it cannot notice the rest by itself
+        val offAt = screenOffAtElapsedMs
+        if (offAt > 0L && SystemClock.elapsedRealtime() - offAt >= REST_RESET_MS) {
+            continuousActiveMinutes = 0
+        }
+        screenOffAtElapsedMs = 0L
+        isScreenInteractive = true
+        ensureOverlayWatcherState()
     }
 
     companion object {
         private const val FOREGROUND_NOTIF_ID = 999
         private const val GOAL_ALERT_PREFS = "goal_alert_prefs"
         private const val KEY_LAST_RESET_DATE = "last_reset_date"
+        private const val KEY_BEDTIME_SENT_FOR = "bedtime_sent_for"
         private const val BREAK_THRESHOLD_MINUTES = 45
+        private const val REST_RESET_MS = 60_000L
     }
 
     override fun onCreate() {
@@ -150,7 +174,13 @@ class VacationNoticeService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         createChannels()
         registerUnlockReceiverIfNeeded()
-        startForeground(FOREGROUND_NOTIF_ID, buildForegroundNotification())
+        try {
+            startForeground(FOREGROUND_NOTIF_ID, buildForegroundNotification())
+        } catch (_: RuntimeException) {
+            // Android 12+ can refuse a foreground start from the background; retry on next app open
+            stopSelf()
+            return START_NOT_STICKY
+        }
         startCollectorsIfNeeded()
         startMonitoring()
         ensureOverlayWatcherState()
@@ -168,7 +198,7 @@ class VacationNoticeService : Service() {
             this,
             userPresentReceiver,
             filter,
-            ContextCompat.RECEIVER_EXPORTED
+            ContextCompat.RECEIVER_NOT_EXPORTED
         )
         unlockReceiverRegistered = true
     }
@@ -192,6 +222,8 @@ class VacationNoticeService : Service() {
         }
     }
 
+    /** Called from the main thread and from the settings collectors, so it must not run twice at once. */
+    @Synchronized
     private fun ensureOverlayWatcherState() {
         val settings = cachedSettings
         val wantsOverlay = settings.mindfulPauseEnabled || settings.floatingPillEnabled
@@ -217,6 +249,9 @@ class VacationNoticeService : Service() {
             var sessionBaseUsedMs = 0L
             var sessionSyncedAtMs = 0L
             var lastProbeMs = 0L
+            var lastSeenPkg: String? = null
+            var lastSeenMs = 0L
+            var lastSeenSessionStartMs = 0L
             val pm = packageManager
 
             while (true) {
@@ -262,7 +297,12 @@ class VacationNoticeService : Service() {
                 val nextPkg = probe.packageName
                 if (nextPkg != activePkg) {
                     activePkg = nextPkg
-                    sessionStartMs = if (probe.sessionStartMs > 0L) probe.sessionStartMs else now
+                    sessionStartMs = when {
+                        OverlayDecisionLogic.isSameSession(nextPkg, lastSeenPkg, lastSeenMs, now) ->
+                            lastSeenSessionStartMs
+                        probe.sessionStartMs > 0L -> probe.sessionStartMs
+                        else -> now
+                    }
                     if (nextPkg != null && curLimits.containsKey(nextPkg)) {
                         val todayMap = UsageStatsCalculator.getTodayUsageMap(this@VacationNoticeService)
                         sessionBaseUsedMs = todayMap[nextPkg] ?: 0L
@@ -273,8 +313,14 @@ class VacationNoticeService : Service() {
                     }
                 } else if (nextPkg != null && curLimits.containsKey(nextPkg) && now - sessionSyncedAtMs >= 30_000L) {
                     val todayMap = UsageStatsCalculator.getTodayUsageMap(this@VacationNoticeService)
-                    sessionBaseUsedMs = maxOf(sessionBaseUsedMs, todayMap[nextPkg] ?: 0L)
+                    // The fresh total already includes the session in progress
+                    sessionBaseUsedMs = todayMap[nextPkg] ?: (sessionBaseUsedMs + (now - sessionSyncedAtMs))
                     sessionSyncedAtMs = now
+                }
+                if (nextPkg != null) {
+                    lastSeenPkg = nextPkg
+                    lastSeenMs = now
+                    lastSeenSessionStartMs = sessionStartMs
                 }
 
                 val pkg = activePkg
@@ -341,7 +387,8 @@ class VacationNoticeService : Service() {
     }
 
     private fun startMonitoring() {
-        monitoringJob?.cancel()
+        // Every app open calls onStartCommand; restarting the loop each time would delay its checks
+        if (monitoringJob?.isActive == true) return
         lastActivityCheckMs = System.currentTimeMillis() - 60_000L
         monitoringJob = serviceScope.launch {
             resetAtMidnightIfNeeded()
@@ -380,24 +427,18 @@ class VacationNoticeService : Service() {
     private fun checkBedtimeWindDown() {
         val settings = cachedSettings
         if (!settings.bedtimeEnabled) return
-        val cal = Calendar.getInstance()
-        val nowHour = cal.get(Calendar.HOUR_OF_DAY)
-        val nowMinute = cal.get(Calendar.MINUTE)
-        if (!BedtimeLogic.isWithinBedtime(
-                nowHour = nowHour,
-                nowMinute = nowMinute,
-                startHour = settings.bedtimeStartHour,
-                startMinute = settings.bedtimeStartMinute,
-                endHour = settings.bedtimeEndHour,
-                endMinute = settings.bedtimeEndMinute
-            )
-        ) {
-            return
-        }
+        val night = BedtimeLogic.windowStartDate(
+            now = LocalDateTime.now(),
+            startHour = settings.bedtimeStartHour,
+            startMinute = settings.bedtimeStartMinute,
+            endHour = settings.bedtimeEndHour,
+            endMinute = settings.bedtimeEndMinute
+        )?.toString() ?: return
         val prefs = getSharedPreferences(GOAL_ALERT_PREFS, Context.MODE_PRIVATE)
-        if (!prefs.getBoolean("bedtime_winddown_sent", false)) {
+        if (prefs.getString(KEY_BEDTIME_SENT_FOR, null) != night &&
             NotificationHelper.sendBedtimeWindDownNotification(this)
-            prefs.edit().putBoolean("bedtime_winddown_sent", true).apply()
+        ) {
+            prefs.edit().putString(KEY_BEDTIME_SENT_FOR, night).apply()
         }
     }
 
@@ -413,23 +454,12 @@ class VacationNoticeService : Service() {
             return
         }
 
-        if (goalHours <= 0L) return
-
-        val usedPercent = TimeMath.rawGoalPercent(usedMillis, goalHours)
         val prefs = getSharedPreferences(GOAL_ALERT_PREFS, Context.MODE_PRIVATE)
-        when {
-            usedPercent >= 100 && !prefs.getBoolean("alert_100", false) -> {
-                sendGoalAlert(100, goalHours, usedMillis)
-                prefs.edit().putBoolean("alert_100", true).apply()
-            }
-            usedPercent >= 80 && !prefs.getBoolean("alert_80", false) -> {
-                sendGoalAlert(80, goalHours, usedMillis)
-                prefs.edit().putBoolean("alert_80", true).apply()
-            }
-            usedPercent >= 50 && !prefs.getBoolean("alert_50", false) -> {
-                sendGoalAlert(50, goalHours, usedMillis)
-                prefs.edit().putBoolean("alert_50", true).apply()
-            }
+        val highestSent = ServiceAlertFormatter.GOAL_THRESHOLDS
+            .firstOrNull { prefs.getBoolean("alert_$it", false) } ?: 0
+        val threshold = ServiceAlertFormatter.nextGoalThreshold(usedMillis, goalHours, highestSent) ?: return
+        if (sendGoalAlert(threshold, goalHours, usedMillis)) {
+            prefs.edit().putBoolean("alert_$threshold", true).apply()
         }
     }
 
@@ -470,8 +500,9 @@ class VacationNoticeService : Service() {
         }
     }
 
-    private fun sendGoalAlert(percent: Int, goalHours: Long, usedMillis: Long) {
-        if (!PermissionUtils.hasNotificationPermission(this)) return
+    /** Returns false when nothing was shown, so the alert can still go out once notifications are allowed. */
+    private fun sendGoalAlert(percent: Int, goalHours: Long, usedMillis: Long): Boolean {
+        if (!PermissionUtils.hasNotificationPermission(this)) return false
         val alert = ServiceAlertFormatter.formatGoalAlert(percent, goalHours, usedMillis)
 
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -481,10 +512,12 @@ class VacationNoticeService : Service() {
             .setContentText(alert.body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(alert.body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(NotificationHelper.openTabIntent(this, AppTab.GOALS))
             .setAutoCancel(true)
             .build()
 
         manager.notify(9000 + percent, notification)
+        return true
     }
 
     private fun resetAtMidnightIfNeeded() {
@@ -492,9 +525,12 @@ class VacationNoticeService : Service() {
         val prefs = getSharedPreferences(GOAL_ALERT_PREFS, Context.MODE_PRIVATE)
         val savedDate = prefs.getString(KEY_LAST_RESET_DATE, null)
         if (ServiceAlertFormatter.shouldResetForDate(savedDate, today)) {
+            // Bedtime runs past midnight, so its marker has to outlive the daily reset
+            val bedtimeSentFor = prefs.getString(KEY_BEDTIME_SENT_FOR, null)
             prefs.edit()
                 .clear()
                 .putString(KEY_LAST_RESET_DATE, today)
+                .putString(KEY_BEDTIME_SENT_FOR, bedtimeSentFor)
                 .apply()
             NotificationHelper.resetDailyAlerts(this)
             PickupTracker.resetForDate(this)
@@ -577,6 +613,7 @@ class VacationNoticeService : Service() {
                 )
             )
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(NotificationHelper.openTabIntent(this, AppTab.HOME))
             .setAutoCancel(true)
             .build()
         manager.notify(1001, notification)
@@ -588,6 +625,7 @@ class VacationNoticeService : Service() {
             .setContentTitle("Sand Hour is active")
             .setContentText("Monitoring screen time — goal alerts & break reminders active")
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(NotificationHelper.openTabIntent(this, AppTab.HOME))
             .setOngoing(true)
             .build()
     }

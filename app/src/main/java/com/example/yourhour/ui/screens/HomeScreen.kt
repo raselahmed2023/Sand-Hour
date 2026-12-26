@@ -58,7 +58,7 @@ fun HomeScreen(
     val displayedRemaining = if (state.showAllApps) remainingApps else remainingApps.take(17)
 
     val last7 = state.weeklyData.takeLast(7)
-    val avgHours = if (last7.isNotEmpty()) last7.map { it.hours }.average().toFloat() else 0f
+    val avgHours = TimeMath.averageRecordedHours(last7.map { it.hours })
     val todayHours = TimeMath.millisToFractionalHours(totalTime)
     val isAboveAverage = avgHours > 0f && todayHours > avgHours
 
@@ -357,33 +357,6 @@ fun HomeScreen(
                 }
             }
 
-            item(key = "pickups_and_break") {
-                PickupAndBreakRow(
-                    pickupCount = state.pickupCount,
-                    longestBreakMillis = state.longestBreakMillis,
-                    avgDailyPickups = state.mindfulBalance.avgDailyPickups,
-                    cardBg = cardBg
-                )
-            }
-
-            if (isBedtimeActive) {
-                item(key = "bedtime_winddown_home") {
-                    BedtimeWindDownCard(
-                        windowLabel = bedtimeWindowLabel,
-                        cardBg = cardBg,
-                        onPlanTomorrowTop3 = onPlanTomorrowTop3
-                    )
-                }
-            }
-
-            item(key = "daily_mood_checkin") {
-                DailyMoodCheckInCard(
-                    todayMood = todayMood,
-                    cardBg = cardBg,
-                    onSaveMood = onSaveMood
-                )
-            }
-
             if (displayedRemaining.isNotEmpty()) {
                 item(key = "other_apps_header") {
                     Row(
@@ -427,33 +400,6 @@ fun HomeScreen(
                 }
             }
 
-            item(key = "pickups_and_break") {
-                PickupAndBreakRow(
-                    pickupCount = state.pickupCount,
-                    longestBreakMillis = state.longestBreakMillis,
-                    avgDailyPickups = state.mindfulBalance.avgDailyPickups,
-                    cardBg = cardBg
-                )
-            }
-
-            if (isBedtimeActive) {
-                item(key = "bedtime_winddown_home") {
-                    BedtimeWindDownCard(
-                        windowLabel = bedtimeWindowLabel,
-                        cardBg = cardBg,
-                        onPlanTomorrowTop3 = onPlanTomorrowTop3
-                    )
-                }
-            }
-
-            item(key = "daily_mood_checkin") {
-                DailyMoodCheckInCard(
-                    todayMood = todayMood,
-                    cardBg = cardBg,
-                    onSaveMood = onSaveMood
-                )
-            }
-
             if (state.appUsageList.isEmpty()) {
                 item(key = "empty_usage") {
                     Card(
@@ -473,33 +419,6 @@ fun HomeScreen(
                         )
                     }
                 }
-            }
-
-            item(key = "pickups_and_break") {
-                PickupAndBreakRow(
-                    pickupCount = state.pickupCount,
-                    longestBreakMillis = state.longestBreakMillis,
-                    avgDailyPickups = state.mindfulBalance.avgDailyPickups,
-                    cardBg = cardBg
-                )
-            }
-
-            if (isBedtimeActive) {
-                item(key = "bedtime_winddown_home") {
-                    BedtimeWindDownCard(
-                        windowLabel = bedtimeWindowLabel,
-                        cardBg = cardBg,
-                        onPlanTomorrowTop3 = onPlanTomorrowTop3
-                    )
-                }
-            }
-
-            item(key = "daily_mood_checkin") {
-                DailyMoodCheckInCard(
-                    todayMood = todayMood,
-                    cardBg = cardBg,
-                    onSaveMood = onSaveMood
-                )
             }
 
             item(key = "bottom_spacer") {

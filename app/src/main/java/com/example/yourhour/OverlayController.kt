@@ -33,6 +33,10 @@ class OverlayController(
     private val windowManager = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    /** Set once the service is destroyed, so work still queued cannot leave an overlay on screen. */
+    @Volatile
+    private var released = false
+
     private var pauseView: View? = null
     private var pauseAnimator: ValueAnimator? = null
     private var pausePackageName: String? = null
@@ -76,9 +80,9 @@ class OverlayController(
                 requestFocus()
                 setOnKeyListener { _, keyCode, event ->
                     if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
-                        val pkg = pausePackageName ?: packageName
+                        // Tell the service first, or its next check can bring the overlay straight back
+                        onCloseHome(pausePackageName ?: packageName)
                         hidePauseInternal()
-                        onCloseHome(pkg)
                         true
                     } else {
                         false
@@ -163,9 +167,8 @@ class OverlayController(
                     bottomMargin = dp(10)
                 }
                 setOnClickListener {
-                    val pkg = pausePackageName ?: packageName
+                    onCloseHome(pausePackageName ?: packageName)
                     hidePauseInternal()
-                    onCloseHome(pkg)
                 }
             }
 
@@ -188,9 +191,8 @@ class OverlayController(
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 )
                 setOnClickListener {
-                    val pkg = pausePackageName ?: packageName
+                    onSnoozeFiveMin(pausePackageName ?: packageName)
                     hidePauseInternal()
-                    onSnoozeFiveMin(pkg)
                 }
             }
 
@@ -468,6 +470,7 @@ class OverlayController(
     fun release() {
         mainHandler.removeCallbacksAndMessages(null)
         hideAll()
+        released = true
     }
 
     private fun hidePauseInternal() {
@@ -507,7 +510,7 @@ class OverlayController(
         if (Looper.myLooper() == Looper.getMainLooper()) {
             block()
         } else {
-            mainHandler.post(block)
+            mainHandler.post { if (!released) block() }
         }
     }
 

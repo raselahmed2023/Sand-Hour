@@ -173,7 +173,7 @@ UsageStatsCalculator & MindfulInsights  ──▶  VacationNoticeService (Breaks
 | **State & Concurrency** | `SandHourViewModel` (`AndroidViewModel` + `StateFlow`) · Kotlin Coroutines |
 | **Local Persistence** | Jetpack DataStore Preferences (`1.1.2`) + JSON `CustomHabitStore` |
 | **Background & Alarms** | `UsageStatsManager` · `AlarmManager` · `WorkManager` (`2.10.1`) · `WindowManager` |
-| **Testing & Release** | JUnit 4 (`32` unit tests) · Android Lint · R8 Minification & Resource Shrinking |
+| **Testing & Release** | JUnit 4 (`62` unit tests) · Android Lint · R8 Minification & Resource Shrinking |
 
 <details>
 <summary><b>📂 Project Structure</b></summary>
@@ -229,17 +229,19 @@ yourHour/
 │       │       ├── HabitManager.kt          # Daily habits, prayers & streak snapshot logic (DataStore)
 │       │       ├── CustomHabitStore.kt      # JSON custom habit persistence with legacy migration
 │       │       ├── TodoManager.kt           # Task & reminder requestCode persistence (DataStore)
-│       │       ├── FocusSnapshotStore.kt    # Lightweight Pomodoro snapshot for Glance widget
+│       │       ├── FocusSnapshotStore.kt    # Saved Pomodoro state shared by the app, alarm & Glance widget
+│       │       ├── FocusTimer.kt            # Pomodoro phase rules, alarm-backed timer & FocusAlarmReceiver
 │       │       ├── BackupAndExportManager.kt# Versioned JSON backup/restore validation & CSV export
+│       │       ├── AlarmHelper.kt           # Exact alarm scheduling with inexact fallback
 │       │       ├── ReminderScheduler.kt & ReminderReceiver.kt
-│       │       ├── BootReceiver.kt          # Restarts service, reminders, prayer Wakt & widget refresh
+│       │       ├── BootReceiver.kt          # Re-arms monitoring & alarms after reboot, update or time zone change
 │       │       ├── NotificationHelper.kt    # Channels & deduplicated alert delivery
 │       │       ├── VacationNoticeService.kt # Foreground monitor (breaks, goals, limits, overlays, bedtime)
 │       │       ├── widgets/                 # Glance widgets: ScreenTimeWidget, HabitsPrayerWidget, FocusWidget
 │       │       ├── ui/theme/                # Cozy dark Material 3 palette & typography (SandHourTheme)
 │       │       ├── ui/components/           # Shared cards, badges, settings, mood, bedtime & overlay dialogs
 │       │       └── ui/screens/              # Home, Stats, Goals, Focus, Life, HabitsContent, Permission
-│       ├── test/java/com/example/yourhour/  # JVM unit tests (balance, timeline, prayers, mood, backup, math)
+│       ├── test/java/com/example/yourhour/  # JVM unit tests (balance, timeline, prayers, mood, focus, reminders, backup, math)
 │       └── androidTest/                     # Instrumented Android tests
 ├── build.gradle.kts
 ├── settings.gradle.kts

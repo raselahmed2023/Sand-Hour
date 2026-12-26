@@ -96,6 +96,9 @@ object PrayerTimesCalculator {
 
     private val PRAYER_ORDER = listOf("Fajr", "Dhuhr", "Asr", "Maghrib", "Isha")
 
+    /** Civil clocks sit within about 3.5h of solar time everywhere; beyond that the city is elsewhere. */
+    private const val MAX_CIVIL_SOLAR_GAP_HOURS = 3.5
+
     fun calculateForDate(
         date: LocalDate,
         latitude: Double,
@@ -108,6 +111,16 @@ object PrayerTimesCalculator {
         val lon = longitude.coerceIn(-180.0, 180.0)
         val jd0 = julianDay(date.year, date.monthValue, date.dayOfMonth)
 
+        // When the device clock belongs to another part of the world than the chosen city, the raw
+        // hours fall outside 0..24. Calculate on the city's own solar clock, then shift the result.
+        val solarOffset = lon / 15.0
+        val calcOffset = if (abs(timeZoneOffsetHours - solarOffset) <= MAX_CIVIL_SOLAR_GAP_HOURS) {
+            timeZoneOffsetHours
+        } else {
+            solarOffset.roundToInt().toDouble()
+        }
+        val deviceShift = timeZoneOffsetHours - calcOffset
+
         // Initial approximations in day fraction
         var tFajr = 5.0 / 24.0
         var tSunrise = 6.0 / 24.0
@@ -118,15 +131,15 @@ object PrayerTimesCalculator {
 
         // Two refinement passes yield sub-minute solar accuracy
         repeat(2) {
-            tFajr = computeSunDepressionHour(jd0 + tFajr, lat, lon, timeZoneOffsetHours, method.fajrAngle, afterNoon = false) / 24.0
-            tSunrise = computeSunDepressionHour(jd0 + tSunrise, lat, lon, timeZoneOffsetHours, 0.833, afterNoon = false) / 24.0
-            tDhuhr = computeDhuhrHour(jd0 + tDhuhr, lon, timeZoneOffsetHours) / 24.0
-            tAsr = computeAsrHour(jd0 + tAsr, lat, lon, timeZoneOffsetHours, if (hanafiAsr) 2.0 else 1.0) / 24.0
-            tMaghrib = computeSunDepressionHour(jd0 + tMaghrib, lat, lon, timeZoneOffsetHours, 0.833, afterNoon = true) / 24.0
+            tFajr = computeSunDepressionHour(jd0 + tFajr, lat, lon, calcOffset, method.fajrAngle, afterNoon = false) / 24.0
+            tSunrise = computeSunDepressionHour(jd0 + tSunrise, lat, lon, calcOffset, 0.833, afterNoon = false) / 24.0
+            tDhuhr = computeDhuhrHour(jd0 + tDhuhr, lon, calcOffset) / 24.0
+            tAsr = computeAsrHour(jd0 + tAsr, lat, lon, calcOffset, if (hanafiAsr) 2.0 else 1.0) / 24.0
+            tMaghrib = computeSunDepressionHour(jd0 + tMaghrib, lat, lon, calcOffset, 0.833, afterNoon = true) / 24.0
             tIsha = if (method.ishaMinutesAfterMaghrib != null) {
                 tMaghrib + (method.ishaMinutesAfterMaghrib / (24.0 * 60.0))
             } else {
-                computeSunDepressionHour(jd0 + tIsha, lat, lon, timeZoneOffsetHours, method.ishaAngle, afterNoon = true) / 24.0
+                computeSunDepressionHour(jd0 + tIsha, lat, lon, calcOffset, method.ishaAngle, afterNoon = true) / 24.0
             }
         }
 
@@ -140,22 +153,27 @@ object PrayerTimesCalculator {
 
         val nightDuration = ((hSunrise + 24.0) - hMaghrib).coerceIn(1.0, 23.0)
         if (hFajr <= 0.0 || hFajr >= hSunrise || (hSunrise - hFajr) > nightDuration * 0.65) {
-            hFajr = (hSunrise - (method.fajrAngle / 60.0) * nightDuration).coerceIn(0.05, hSunrise - 0.1)
+            // minOf/maxOf keep the bounds ordered near the poles, where sunrise or sunset can cross midnight
+            val latestFajr = hSunrise - 0.1
+            hFajr = (hSunrise - (method.fajrAngle / 60.0) * nightDuration)
+                .coerceIn(minOf(0.05, latestFajr), latestFajr)
         }
         if (method.ishaMinutesAfterMaghrib != null) {
             if (hIsha >= 23.98 || hIsha <= hMaghrib) {
                 hIsha = (hMaghrib + (method.ishaMinutesAfterMaghrib / 60.0)).coerceAtMost(23.98)
             }
         } else if (hIsha >= 23.98 || hIsha <= hMaghrib || (hIsha - hMaghrib) > nightDuration * 0.65) {
-            hIsha = (hMaghrib + (method.ishaAngle / 60.0) * nightDuration).coerceIn(hMaghrib + 0.1, 23.98)
+            val earliestIsha = hMaghrib + 0.1
+            hIsha = (hMaghrib + (method.ishaAngle / 60.0) * nightDuration)
+                .coerceIn(earliestIsha, maxOf(23.98, earliestIsha))
         }
 
         val ordered = listOf(
-            "Fajr" to fractionalHoursToLocalTime(hFajr),
-            "Dhuhr" to fractionalHoursToLocalTime(hDhuhr),
-            "Asr" to fractionalHoursToLocalTime(hAsr),
-            "Maghrib" to fractionalHoursToLocalTime(hMaghrib),
-            "Isha" to fractionalHoursToLocalTime(hIsha)
+            "Fajr" to fractionalHoursToLocalTime(hFajr + deviceShift),
+            "Dhuhr" to fractionalHoursToLocalTime(hDhuhr + deviceShift),
+            "Asr" to fractionalHoursToLocalTime(hAsr + deviceShift),
+            "Maghrib" to fractionalHoursToLocalTime(hMaghrib + deviceShift),
+            "Isha" to fractionalHoursToLocalTime(hIsha + deviceShift)
         )
         return DailyPrayerSchedule(
             date = date,
@@ -189,30 +207,37 @@ object PrayerTimesCalculator {
         todaySchedule: DailyPrayerSchedule,
         tomorrowSchedule: DailyPrayerSchedule
     ): NextPrayerInfo {
-        for (name in PRAYER_ORDER) {
-            val time = todaySchedule.timesByName[name] ?: continue
-            if (!time.isBefore(now)) {
-                val nowMin = now.hour * 60L + now.minute
-                val targetMin = time.hour * 60L + time.minute
-                return NextPrayerInfo(
-                    prayerName = name,
-                    prayerTime = time,
-                    minutesRemaining = (targetMin - nowMin).coerceAtLeast(0L),
-                    isTomorrow = false
-                )
-            }
-        }
-        val fajrTomorrow = tomorrowSchedule.timesByName["Fajr"] ?: LocalTime.of(5, 0)
         val nowMin = now.hour * 60L + now.minute
-        val targetMin = fajrTomorrow.hour * 60L + fajrTomorrow.minute
-        val minsLeft = (24L * 60L - nowMin) + targetMin
+
+        // Compare by clock time, not by prayer order: a schedule can wrap past midnight when the
+        // device time zone differs from the chosen city, or on short high-latitude nights.
+        val nextToday = earliestPrayer(todaySchedule) { !it.isBefore(now) }
+        if (nextToday != null) {
+            val (name, time) = nextToday
+            return NextPrayerInfo(
+                prayerName = name,
+                prayerTime = time,
+                minutesRemaining = (time.hour * 60L + time.minute - nowMin).coerceAtLeast(0L),
+                isTomorrow = false
+            )
+        }
+
+        val (name, time) = earliestPrayer(tomorrowSchedule) { true } ?: ("Fajr" to LocalTime.of(5, 0))
         return NextPrayerInfo(
-            prayerName = "Fajr",
-            prayerTime = fajrTomorrow,
-            minutesRemaining = minsLeft.coerceAtLeast(0L),
+            prayerName = name,
+            prayerTime = time,
+            minutesRemaining = (24L * 60L - nowMin) + time.hour * 60L + time.minute,
             isTomorrow = true
         )
     }
+
+    private fun earliestPrayer(
+        schedule: DailyPrayerSchedule,
+        accept: (LocalTime) -> Boolean
+    ): Pair<String, LocalTime>? = PRAYER_ORDER
+        .mapNotNull { name -> schedule.timesByName[name]?.let { name to it } }
+        .filter { accept(it.second) }
+        .minByOrNull { it.second }
 
     fun formatCompactTime(time: LocalTime): String {
         return time.format(DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault()))

@@ -12,6 +12,10 @@ jobs:
   release:
     name: Build & Publish Release
     runs-on: ubuntu-latest
+    env:
+      # The secrets context is not available in step-level `if`, so expose a flag instead
+      HAS_SIGNING_KEY: ${{ secrets.SIGNING_KEYSTORE_BASE64 != '' }}
+      TAG_NAME: ${{ github.ref_name }}
 
     steps:
       - name: Checkout repository
@@ -33,29 +37,30 @@ jobs:
         run: ./gradlew testDebugUnitTest assembleRelease
 
       - name: Sign release APK when keystore secret is configured
-        if: ${{ secrets.SIGNING_KEYSTORE_BASE64 != '' }}
+        if: env.HAS_SIGNING_KEY == 'true'
         env:
           SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
-          echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > release.keystore
+          KEYSTORE="$RUNNER_TEMP/release.keystore"
+          trap 'rm -f "$KEYSTORE"' EXIT
+          echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
           "$APKSIGNER" sign \
-            --ks release.keystore \
+            --ks "$KEYSTORE" \
             --ks-pass env:SIGNING_STORE_PASSWORD \
             --ks-key-alias "$SIGNING_KEY_ALIAS" \
             --key-pass env:SIGNING_KEY_PASSWORD \
-            --out app/build/outputs/apk/release/SandHour-${{ github.ref_name }}.apk \
+            --out "app/build/outputs/apk/release/SandHour-${TAG_NAME}.apk" \
             app/build/outputs/apk/release/app-release-unsigned.apk
-          rm -f release.keystore
 
       - name: Rename unsigned APK if no signing secret provided
-        if: ${{ secrets.SIGNING_KEYSTORE_BASE64 == '' }}
+        if: env.HAS_SIGNING_KEY != 'true'
         run: |
           cp app/build/outputs/apk/release/app-release-unsigned.apk \
-            app/build/outputs/apk/release/SandHour-${{ github.ref_name }}-unsigned.apk
+            "app/build/outputs/apk/release/SandHour-${TAG_NAME}-unsigned.apk"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

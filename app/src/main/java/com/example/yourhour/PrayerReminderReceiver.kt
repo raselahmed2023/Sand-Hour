@@ -26,6 +26,7 @@ class PrayerReminderReceiver : BroadcastReceiver() {
                 .setContentTitle("🕌 $prayerName Wakt")
                 .setContentText(body)
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setContentIntent(NotificationHelper.openTabIntent(context, AppTab.LIFE, LifeSection.HABITS))
                 .setAutoCancel(true)
                 .build()
 

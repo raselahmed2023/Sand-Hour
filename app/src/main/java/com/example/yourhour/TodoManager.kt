@@ -16,9 +16,13 @@ data class TodoItem(
     val title: String,
     val reminderTime: String,
     val isDone: Boolean = false,
-    val requestCode: Int = stableRequestCode(id)
+    val requestCode: Int = stableRequestCode(id),
+    /** When the reminder rings: 0 if saved by an older version, [REMINDER_DELIVERED] once it has rung. */
+    val reminderAtMillis: Long = 0L
 ) {
     companion object {
+        const val REMINDER_DELIVERED = -1L
+
         fun stableRequestCode(id: String): Int {
             return (id.hashCode() and 0x7FFFFFFF).let { if (it == 0) 1 else it }
         }
@@ -42,7 +46,7 @@ class TodoManager(private val context: Context) {
 
     suspend fun getTodosSnapshot(): List<TodoItem> = todosFlow.first()
 
-    suspend fun addTodo(title: String, reminderTime: String): TodoItem {
+    suspend fun addTodo(title: String, reminderTime: String, reminderAtMillis: Long): TodoItem {
         val now = System.currentTimeMillis()
         val id = "${now}_${seq.incrementAndGet()}"
         val requestCode = ((now and 0x0FFFFFFFL).toInt() xor seq.get()) and 0x7FFFFFFF
@@ -51,42 +55,38 @@ class TodoManager(private val context: Context) {
             title = title,
             reminderTime = reminderTime,
             isDone = false,
-            requestCode = if (requestCode == 0) 1 else requestCode
+            requestCode = if (requestCode == 0) 1 else requestCode,
+            reminderAtMillis = reminderAtMillis
         )
         context.todoDataStore.edit { preferences ->
             val json = preferences[todoKey] ?: "[]"
             val array = parseJsonArraySafe(json)
-            array.put(
-                JSONObject().apply {
-                    put("id", item.id)
-                    put("title", item.title)
-                    put("reminderTime", item.reminderTime)
-                    put("isDone", item.isDone)
-                    put("requestCode", item.requestCode)
-                }
-            )
+            array.put(todoToJson(item))
             preferences[todoKey] = array.toString()
         }
         return item
     }
 
-    suspend fun setDone(id: String, done: Boolean): TodoItem? {
-        var updatedItem: TodoItem? = null
-        context.todoDataStore.edit { preferences ->
-            val json = preferences[todoKey] ?: "[]"
-            val array = parseJsonArraySafe(json)
-            val newArray = JSONArray()
-            for (i in 0 until array.length()) {
-                val obj = array.optJSONObject(i) ?: continue
-                if (obj.optString("id") == id) {
-                    obj.put("isDone", done)
-                    updatedItem = jsonToTodo(obj)
-                }
-                newArray.put(obj)
-            }
-            preferences[todoKey] = newArray.toString()
+    suspend fun setDone(id: String, done: Boolean) {
+        updateTodos({ it.id == id }) { it.copy(isDone = done) }
+    }
+
+    suspend fun setReminderTimes(triggersById: Map<String, Long>) {
+        if (triggersById.isEmpty()) return
+        updateTodos({ it.id in triggersById }) { it.copy(reminderAtMillis = triggersById.getValue(it.id)) }
+    }
+
+    suspend fun markReminderDelivered(requestCode: Int) {
+        updateTodos({ it.requestCode == requestCode }) {
+            it.copy(reminderAtMillis = TodoItem.REMINDER_DELIVERED)
         }
-        return updatedItem
+    }
+
+    private suspend fun updateTodos(matches: (TodoItem) -> Boolean, change: (TodoItem) -> TodoItem) {
+        context.todoDataStore.edit { preferences ->
+            val updated = parseTodos(preferences[todoKey] ?: "[]").map { if (matches(it)) change(it) else it }
+            preferences[todoKey] = JSONArray(updated.map { todoToJson(it) }).toString()
+        }
     }
 
     suspend fun deleteTodo(id: String): TodoItem? {
@@ -113,15 +113,7 @@ class TodoManager(private val context: Context) {
             val array = JSONArray()
             items.forEach { item ->
                 if (item.id.isNotBlank() && item.title.isNotBlank()) {
-                    array.put(
-                        JSONObject().apply {
-                            put("id", item.id)
-                            put("title", item.title)
-                            put("reminderTime", item.reminderTime)
-                            put("isDone", item.isDone)
-                            put("requestCode", item.requestCode)
-                        }
-                    )
+                    array.put(todoToJson(item))
                 }
             }
             preferences[todoKey] = array.toString()
@@ -136,6 +128,15 @@ class TodoManager(private val context: Context) {
         }
     }
 
+    private fun todoToJson(item: TodoItem) = JSONObject().apply {
+        put("id", item.id)
+        put("title", item.title)
+        put("reminderTime", item.reminderTime)
+        put("isDone", item.isDone)
+        put("requestCode", item.requestCode)
+        put("reminderAtMillis", item.reminderAtMillis)
+    }
+
     private fun jsonToTodo(obj: JSONObject): TodoItem {
         val id = obj.optString("id", "")
         val rc = obj.optInt("requestCode", 0)
@@ -144,7 +145,8 @@ class TodoManager(private val context: Context) {
             title = obj.optString("title", ""),
             reminderTime = obj.optString("reminderTime", ""),
             isDone = obj.optBoolean("isDone", false),
-            requestCode = if (rc > 0) rc else TodoItem.stableRequestCode(id)
+            requestCode = if (rc > 0) rc else TodoItem.stableRequestCode(id),
+            reminderAtMillis = obj.optLong("reminderAtMillis", 0L)
         )
     }
 

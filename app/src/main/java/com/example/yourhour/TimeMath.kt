@@ -23,6 +23,12 @@ object TimeMath {
         return millis.coerceAtLeast(0L) / 3_600_000f
     }
 
+    /** Average over days that have data, so a new install or a gap does not drag the figure down. */
+    fun averageRecordedHours(hours: List<Float>): Float {
+        val recorded = hours.filter { it > 0f }
+        return if (recorded.isEmpty()) 0f else recorded.average().toFloat()
+    }
+
     fun rawGoalPercent(usedMillis: Long, goalHours: Long): Int {
         if (goalHours <= 0L) return 0
         val goalMillis = goalHours * 3_600_000.0

@@ -70,7 +70,7 @@ private fun FocusWidgetContent(
     ) {
         Column(modifier = GlanceModifier.defaultWeight()) {
             Text(
-                text = snapshot.phaseTitle(),
+                text = if (snapshot.isRunning) "${snapshot.phaseTitle()} ENDS AT" else snapshot.phaseTitle(),
                 style = TextStyle(
                     color = phaseAccent,
                     fontSize = 10.sp,
@@ -79,7 +79,8 @@ private fun FocusWidgetContent(
             )
             Spacer(modifier = GlanceModifier.height(2.dp))
             Text(
-                text = snapshot.formattedRemaining(),
+                // Widgets cannot tick every second, so a running timer shows when it ends
+                text = if (snapshot.isRunning) snapshot.formattedEndTime() else snapshot.formattedRemaining(),
                 style = TextStyle(
                     color = WidgetPalette.warmCream,
                     fontSize = 26.sp,

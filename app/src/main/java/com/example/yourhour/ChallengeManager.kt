@@ -175,6 +175,80 @@ internal object ChallengeLogic {
             todayStatus = ChallengeDayStatus.MISSED_TODAY
         )
     }
+
+    /** Joining starts from today: earlier days earn no credit, and a lapsed streak is dropped. */
+    fun join(state: ChallengeState, today: LocalDate): ChallengeState {
+        val yesterday = today.minusDays(1).toString()
+        return state.copy(
+            isActive = true,
+            currentStreak = if (state.lastPassedDate >= yesterday) state.currentStreak else 0,
+            lastEvaluatedDate = maxOf(state.lastEvaluatedDate, yesterday),
+            todayStatus = if (state.lastPassedDate == today.toString()) {
+                ChallengeDayStatus.PASSED_TODAY
+            } else {
+                ChallengeDayStatus.ON_TRACK
+            }
+        )
+    }
+
+    /**
+     * Scores every finished day after the last evaluated one, in order, so a streak survives days
+     * on which the app was not opened. Days without data are skipped.
+     */
+    fun evaluateFinishedDays(
+        state: ChallengeState,
+        finishedDays: List<DailyUsageSnapshot>,
+        today: LocalDate,
+        targetDays: Int,
+        hasData: (DailyUsageSnapshot) -> Boolean,
+        passes: (DailyUsageSnapshot) -> Boolean
+    ): ChallengeState {
+        val evaluatedThrough = state.lastEvaluatedDate.ifBlank { today.minusDays(2).toString() }
+        return finishedDays
+            .filter { it.date > evaluatedThrough && it.date < today.toString() && hasData(it) }
+            .sortedBy { it.date }
+            .fold(state) { current, day ->
+                val date = LocalDate.parse(day.date)
+                if (passes(day)) recordDayPassed(current, date, targetDays) else recordDayMissed(current, date)
+            }
+    }
+
+    fun evaluate(
+        state: ChallengeState,
+        definition: MindfulChallenge,
+        today: LocalDate,
+        hourOfDay: Int,
+        todayTotalMillis: Long,
+        todayPickups: Int,
+        morningSocialMillis: Long,
+        finishedDays: List<DailyUsageSnapshot>
+    ): ChallengeState = when (definition.ruleType) {
+        ChallengeRuleType.NO_SOCIALS_BEFORE_10AM -> when {
+            morningSocialMillis >= 60_000L -> recordDayMissed(state, today)
+            hourOfDay >= 10 -> recordDayPassed(state, today, definition.targetDays)
+            else -> state.copy(todayStatus = ChallengeDayStatus.ON_TRACK)
+        }
+        ChallengeRuleType.UNDER_3H_DAILY_DIET -> evaluateFinishedDays(
+            state, finishedDays, today, definition.targetDays,
+            hasData = { it.screenTimeMillis > 0L },
+            passes = { it.screenTimeMillis < DAILY_DIET_LIMIT_MS }
+        ).withLiveStatus(today, overLimit = todayTotalMillis >= DAILY_DIET_LIMIT_MS)
+        ChallengeRuleType.UNDER_40_PICKUPS -> evaluateFinishedDays(
+            state, finishedDays, today, definition.targetDays,
+            hasData = { it.pickupCount > 0 },
+            passes = { it.pickupCount < PICKUP_DIET_LIMIT }
+        ).withLiveStatus(today, overLimit = todayPickups >= PICKUP_DIET_LIMIT)
+        ChallengeRuleType.BEDTIME_PHONE_FREE_HOUR -> state.withLiveStatus(today, overLimit = false)
+    }
+
+    private fun ChallengeState.withLiveStatus(today: LocalDate, overLimit: Boolean): ChallengeState = when {
+        overLimit -> recordDayMissed(this, today)
+        lastPassedDate == today.toString() -> copy(todayStatus = ChallengeDayStatus.PASSED_TODAY)
+        else -> copy(todayStatus = ChallengeDayStatus.ON_TRACK)
+    }
+
+    private const val DAILY_DIET_LIMIT_MS = 3 * 3_600_000L
+    private const val PICKUP_DIET_LIMIT = 40
 }
 
 class ChallengeManager(private val context: Context) {
@@ -193,14 +267,7 @@ class ChallengeManager(private val context: Context) {
             val prev = current[challengeId] ?: ChallengeState(id = challengeId)
             val nextActive = !prev.isActive
             current[challengeId] = if (nextActive) {
-                prev.copy(
-                    isActive = true,
-                    todayStatus = if (prev.lastPassedDate == LocalDate.now().toString()) {
-                        ChallengeDayStatus.PASSED_TODAY
-                    } else {
-                        ChallengeDayStatus.ON_TRACK
-                    }
-                )
+                ChallengeLogic.join(prev, LocalDate.now())
             } else {
                 prev.copy(isActive = false, todayStatus = ChallengeDayStatus.IDLE)
             }
@@ -224,9 +291,8 @@ class ChallengeManager(private val context: Context) {
         todayTotalMillis: Long,
         todayPickups: Int,
         morningSocialMillis: Long,
-        yesterdaySnapshot: DailyUsageSnapshot?
+        finishedDays: List<DailyUsageSnapshot>
     ) {
-        val yesterday = today.minusDays(1)
         context.challengesDataStore.edit { prefs ->
             val current = ChallengeLogic.decodeStates(prefs[stateKey]).toMutableMap()
             var changed = false
@@ -235,69 +301,16 @@ class ChallengeManager(private val context: Context) {
                 val state = current[def.id] ?: return@forEach
                 if (!state.isActive) return@forEach
 
-                val updated = when (def.ruleType) {
-                    ChallengeRuleType.NO_SOCIALS_BEFORE_10AM -> {
-                        when {
-                            morningSocialMillis >= 60_000L ->
-                                ChallengeLogic.recordDayMissed(state, today)
-                            hourOfDay >= 10 ->
-                                ChallengeLogic.recordDayPassed(state, today, def.targetDays)
-                            else ->
-                                state.copy(todayStatus = ChallengeDayStatus.ON_TRACK)
-                        }
-                    }
-                    ChallengeRuleType.UNDER_3H_DAILY_DIET -> {
-                        var s = state
-                        if (yesterdaySnapshot != null &&
-                            yesterdaySnapshot.date == yesterday.toString() &&
-                            yesterdaySnapshot.screenTimeMillis > 0L &&
-                            s.lastEvaluatedDate != yesterday.toString() &&
-                            s.lastPassedDate != today.toString()
-                        ) {
-                            s = if (yesterdaySnapshot.screenTimeMillis < 3 * 3_600_000L) {
-                                ChallengeLogic.recordDayPassed(s, yesterday, def.targetDays)
-                            } else {
-                                ChallengeLogic.recordDayMissed(s, yesterday)
-                            }
-                        }
-                        if (todayTotalMillis >= 3 * 3_600_000L) {
-                            ChallengeLogic.recordDayMissed(s, today)
-                        } else if (s.lastPassedDate == today.toString()) {
-                            s.copy(todayStatus = ChallengeDayStatus.PASSED_TODAY)
-                        } else {
-                            s.copy(todayStatus = ChallengeDayStatus.ON_TRACK)
-                        }
-                    }
-                    ChallengeRuleType.UNDER_40_PICKUPS -> {
-                        var s = state
-                        if (yesterdaySnapshot != null &&
-                            yesterdaySnapshot.date == yesterday.toString() &&
-                            yesterdaySnapshot.pickupCount > 0 &&
-                            s.lastEvaluatedDate != yesterday.toString() &&
-                            s.lastPassedDate != today.toString()
-                        ) {
-                            s = if (yesterdaySnapshot.pickupCount < 40) {
-                                ChallengeLogic.recordDayPassed(s, yesterday, def.targetDays)
-                            } else {
-                                ChallengeLogic.recordDayMissed(s, yesterday)
-                            }
-                        }
-                        if (todayPickups >= 40) {
-                            ChallengeLogic.recordDayMissed(s, today)
-                        } else if (s.lastPassedDate == today.toString()) {
-                            s.copy(todayStatus = ChallengeDayStatus.PASSED_TODAY)
-                        } else {
-                            s.copy(todayStatus = ChallengeDayStatus.ON_TRACK)
-                        }
-                    }
-                    ChallengeRuleType.BEDTIME_PHONE_FREE_HOUR -> {
-                        if (state.lastPassedDate == today.toString()) {
-                            state.copy(todayStatus = ChallengeDayStatus.PASSED_TODAY)
-                        } else {
-                            state.copy(todayStatus = ChallengeDayStatus.ON_TRACK)
-                        }
-                    }
-                }
+                val updated = ChallengeLogic.evaluate(
+                    state = state,
+                    definition = def,
+                    today = today,
+                    hourOfDay = hourOfDay,
+                    todayTotalMillis = todayTotalMillis,
+                    todayPickups = todayPickups,
+                    morningSocialMillis = morningSocialMillis,
+                    finishedDays = finishedDays
+                )
 
                 if (updated != state) {
                     current[def.id] = updated

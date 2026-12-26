@@ -59,6 +59,7 @@ object BackupSerializer {
                             put("reminderTime", todo.reminderTime)
                             put("isDone", todo.isDone)
                             put("requestCode", todo.requestCode)
+                            put("reminderAtMillis", todo.reminderAtMillis)
                         }
                     )
                 }
@@ -118,7 +119,8 @@ object BackupSerializer {
 
             val customHabitsArr = root.optJSONArray("customHabits")
                 ?: throw IllegalArgumentException("Missing or invalid customHabits section.")
-            val customHabits = CustomHabitStore.deserialize(customHabitsArr.toString())
+            // Repeated ids would crash the lists that use them as keys
+            val customHabits = CustomHabitStore.deserialize(customHabitsArr.toString()).distinctBy { it.key }
 
             val habitEntriesObj = root.optJSONObject("habitEntries")
                 ?: throw IllegalArgumentException("Missing or invalid habitEntries section.")
@@ -148,11 +150,12 @@ object BackupSerializer {
                             title = title,
                             reminderTime = obj.optString("reminderTime", ""),
                             isDone = obj.optBoolean("isDone", false),
-                            requestCode = if (rc > 0) rc else TodoItem.stableRequestCode(id)
+                            requestCode = if (rc > 0) rc else TodoItem.stableRequestCode(id),
+                            reminderAtMillis = obj.optLong("reminderAtMillis", 0L)
                         )
                     )
                 }
-            }
+            }.distinctBy { it.id }
 
             val moodArr = root.optJSONArray("moodEntries")
                 ?: throw IllegalArgumentException("Missing or invalid moodEntries section.")
@@ -226,7 +229,9 @@ object CsvExporter {
             if (value == "done" && key.startsWith("habit_")) {
                 val match = DATE_SUFFIX_REGEX.find(key) ?: return@forEach
                 val date = match.groupValues[1]
-                if (key.startsWith("habit_prayer_")) {
+                // "habit_prayer_<date>" is the custom "Prayer Check-in" habit, not one of the five prayers
+                val entryKey = key.removePrefix("habit_").removeSuffix(match.value)
+                if (entryKey.startsWith("prayer_")) {
                     prayersDoneCountByDate[date] = (prayersDoneCountByDate[date] ?: 0) + 1
                 } else {
                     habitsDoneCountByDate[date] = (habitsDoneCountByDate[date] ?: 0) + 1
@@ -326,19 +331,7 @@ class BackupRepository(private val context: Context) {
             AppSettingsManager(context).replaceAll(payload.settings)
 
             // Reschedule pending todo alarms and prayer reminders
-            payload.todos.filter { !it.isDone && it.reminderTime.isNotBlank() }.forEach { todo ->
-                val parsed = ReminderScheduler.parseDisplayTime(todo.reminderTime)
-                if (parsed != null) {
-                    ReminderScheduler.scheduleReminder(
-                        context = context,
-                        title = todo.title,
-                        hour12 = parsed.first,
-                        minute = parsed.second,
-                        isPm = parsed.third,
-                        requestCode = todo.requestCode
-                    )
-                }
-            }
+            ReminderScheduler.rescheduleAll(context, ReminderRefresh.BACKUP_RESTORED)
             PrayerReminderScheduler.scheduleNextPrayer(context, payload.settings)
 
             "Restored backup (${payload.customHabits.size} habits, ${payload.todos.size} tasks, ${payload.moodEntries.size} moods)"
@@ -373,8 +366,21 @@ class BackupRepository(private val context: Context) {
             ?: throw IllegalStateException("Unable to open selected backup file.")
         return stream.use { input ->
             BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).use { reader ->
-                reader.readText()
+                val text = StringBuilder()
+                val buffer = CharArray(8 * 1024)
+                while (true) {
+                    val read = reader.read(buffer)
+                    if (read < 0) break
+                    text.append(buffer, 0, read)
+                    require(text.length <= MAX_BACKUP_CHARS) { "File is too large to be a Sand Hour backup." }
+                }
+                text.toString()
             }
         }
+    }
+
+    private companion object {
+        /** Real backups are well under 1 MB; the picker accepts any file, so refuse huge ones. */
+        const val MAX_BACKUP_CHARS = 10_000_000
     }
 }

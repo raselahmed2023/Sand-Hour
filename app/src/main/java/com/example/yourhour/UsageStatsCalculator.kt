@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import java.time.LocalDate
 import java.util.Calendar
 
 data class AppUsageInfo(
@@ -52,6 +53,12 @@ object UsageStatsCalculator {
 
     private val DAY_NAMES = arrayOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
 
+    /** How far before a window to read events, to catch an app that was already open when it began. */
+    private const val LOOKBACK_MS = 6 * 3_600_000L
+
+    /** Android keeps detailed events for about a week and only coarse buckets beyond that. */
+    private const val EVENT_HISTORY_DAYS = 6
+
     internal fun aggregateBucketTotals(
         entries: List<BucketUsageEntry>,
         rangeStartMs: Long,
@@ -87,15 +94,52 @@ object UsageStatsCalculator {
         return totals
     }
 
+    /**
+     * Splits each bucket's total by how much of it overlaps the range. Yearly buckets run for a year
+     * from an arbitrary start date, so counting them whole or not at all is badly wrong.
+     */
+    internal fun prorateBucketTotal(
+        entries: List<BucketUsageEntry>,
+        rangeStartMs: Long,
+        rangeEndMs: Long
+    ): Long {
+        if (rangeEndMs <= rangeStartMs) return 0L
+        return entries
+            .filter { it.totalTimeInForeground > 0L }
+            .groupBy { it.packageName to it.firstTimeStamp }
+            .values
+            .sumOf { duplicates ->
+                val bucket = duplicates.maxBy { it.totalTimeInForeground }
+                val length = bucket.lastTimeStamp - bucket.firstTimeStamp
+                if (length <= 0L) {
+                    if (bucket.lastTimeUsed in rangeStartMs..rangeEndMs) bucket.totalTimeInForeground else 0L
+                } else {
+                    val overlap = (minOf(bucket.lastTimeStamp, rangeEndMs) - maxOf(bucket.firstTimeStamp, rangeStartMs))
+                        .coerceAtLeast(0L)
+                    (bucket.totalTimeInForeground * (overlap.toDouble() / length)).toLong()
+                }
+            }
+    }
+
     internal fun computeWindowDuration(
         events: List<UsageEventRecord>,
         windowStartMs: Long,
         windowEndMs: Long
-    ): Long {
-        if (windowEndMs <= windowStartMs) return 0L
+    ): Long = computeAppDurations(events, windowStartMs, windowEndMs).values.sum()
+
+    /** Foreground time per app inside the window, including any session that is still open. */
+    internal fun computeAppDurations(
+        events: List<UsageEventRecord>,
+        windowStartMs: Long,
+        windowEndMs: Long
+    ): Map<String, Long> {
+        if (windowEndMs <= windowStartMs) return emptyMap()
 
         val openApps = mutableMapOf<String, Long>()
-        var total = 0L
+        val totals = mutableMapOf<String, Long>()
+        fun addSession(packageName: String, start: Long, end: Long) {
+            if (end > start) totals[packageName] = (totals[packageName] ?: 0L) + (end - start)
+        }
 
         events.sortedBy { it.timeStamp }.forEach { ev ->
             val ts = ev.timeStamp.coerceIn(windowStartMs, windowEndMs)
@@ -106,17 +150,10 @@ object UsageStatsCalculator {
                     }
                 }
                 UsageEventRecord.Kind.APP_BACKGROUND -> {
-                    val start = openApps.remove(ev.packageName)
-                    if (start != null && ts > start) {
-                        total += (ts - start)
-                    }
+                    openApps.remove(ev.packageName)?.let { start -> addSession(ev.packageName, start, ts) }
                 }
                 UsageEventRecord.Kind.SCREEN_OFF_OR_LOCKED -> {
-                    openApps.values.forEach { start ->
-                        if (ts > start) {
-                            total += (ts - start)
-                        }
-                    }
+                    openApps.forEach { (pkg, start) -> addSession(pkg, start, ts) }
                     openApps.clear()
                 }
                 UsageEventRecord.Kind.SCREEN_ON_OR_UNLOCKED,
@@ -124,46 +161,104 @@ object UsageStatsCalculator {
             }
         }
 
-        if (openApps.isNotEmpty()) {
-            val closeAt = minOf(System.currentTimeMillis(), windowEndMs)
-            openApps.values.forEach { start ->
-                if (closeAt > start) {
-                    total += (closeAt - start)
-                }
-            }
-        }
+        val closeAt = minOf(System.currentTimeMillis(), windowEndMs)
+        openApps.forEach { (pkg, start) -> addSession(pkg, start, closeAt) }
 
-        return total.coerceAtLeast(0L)
+        return totals
     }
 
-    private fun queryDailyTotals(
+    private fun queryDailyBuckets(
         usm: UsageStatsManager,
         startMs: Long,
         endMs: Long
-    ): Map<String, Long> {
-        if (endMs <= startMs) return emptyMap()
+    ): List<BucketUsageEntry> {
+        if (endMs <= startMs) return emptyList()
         val rawStats: List<UsageStats> = try {
             usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, startMs, endMs) ?: emptyList()
         } catch (_: SecurityException) {
             emptyList()
         }
-        val entries = rawStats.map { stat ->
-            BucketUsageEntry(
-                packageName = stat.packageName,
-                firstTimeStamp = stat.firstTimeStamp,
-                lastTimeStamp = stat.lastTimeStamp,
-                lastTimeUsed = stat.lastTimeUsed,
-                totalTimeInForeground = stat.totalTimeInForeground
-            )
-        }
-        return aggregateBucketTotals(entries, startMs, endMs)
+        return rawStats.map { it.toBucketEntry() }
     }
 
+    private fun UsageStats.toBucketEntry() = BucketUsageEntry(
+        packageName = packageName,
+        firstTimeStamp = firstTimeStamp,
+        lastTimeStamp = lastTimeStamp,
+        lastTimeUsed = lastTimeUsed,
+        totalTimeInForeground = totalTimeInForeground
+    )
+
+    /**
+     * Today's foreground time per app, built from events. Android's daily buckets are not aligned to
+     * midnight and leave out the session in progress, so they are only a fallback.
+     */
     fun getTodayUsageMap(context: Context): Map<String, Long> {
         val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
         val (startMs, endMs) = dayRange(daysAgo = 0)
+        val until = minOf(endMs, System.currentTimeMillis())
+        val fromEvents = computeAppDurations(
+            events = queryEventRecords(usm, startMs - LOOKBACK_MS, until),
+            windowStartMs = startMs,
+            windowEndMs = until
+        )
+        return fromEvents.ifEmpty {
+            aggregateBucketTotals(queryDailyBuckets(usm, startMs, until), startMs, until)
+        }
+    }
+
+    /** Total foreground time per day; index 0 is today, index 1 yesterday, and so on. */
+    fun getDailyTotalsMillis(context: Context, days: Int): List<Long> {
+        if (days <= 0) return emptyList()
+        val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
         val now = System.currentTimeMillis()
-        return queryDailyTotals(usm, startMs, minOf(endMs, now))
+        val buckets = queryDailyBuckets(usm, dayRange(daysAgo = days - 1).first, now)
+        return (0 until days).map { daysAgo ->
+            val (startMs, endMs) = dayRange(daysAgo)
+            val until = minOf(endMs, now)
+            val events = if (daysAgo <= EVENT_HISTORY_DAYS) {
+                queryEventRecords(usm, startMs - LOOKBACK_MS, until)
+            } else {
+                emptyList()
+            }
+            val fromEvents = computeAppDurations(events, startMs, until).values.sum()
+            // Events from before the day started show that the whole day is still on record
+            val coversWholeDay = events.any { it.timeStamp < startMs }
+            if (fromEvents > 0L && coversWholeDay) {
+                fromEvents
+            } else {
+                maxOf(fromEvents, aggregateBucketTotals(buckets, startMs, until).values.sum())
+            }
+        }
+    }
+
+    /**
+     * Android forgets detailed usage after about a week, so past days never drop below the total this
+     * app saved at the time. Index 0 is today and is always taken as measured.
+     */
+    internal fun backfillFromHistory(
+        totals: List<Long>,
+        history: Map<String, DailyUsageSnapshot>,
+        today: LocalDate
+    ): List<Long> = totals.mapIndexed { daysAgo, millis ->
+        if (daysAgo == 0) {
+            millis
+        } else {
+            maxOf(millis, history[today.minusDays(daysAgo.toLong()).toString()]?.screenTimeMillis ?: 0L)
+        }
+    }
+
+    /** Chart points for [count] days ending [endDaysAgo] days ago, oldest first. */
+    internal fun toUsagePoints(
+        totals: List<Long>,
+        today: LocalDate,
+        endDaysAgo: Int,
+        count: Int
+    ): List<DayUsagePoint> = (endDaysAgo + count - 1 downTo endDaysAgo).map { daysAgo ->
+        DayUsagePoint(
+            label = DAY_NAMES[today.minusDays(daysAgo.toLong()).dayOfWeek.value % 7],
+            hours = TimeMath.millisToFractionalHours(totals.getOrElse(daysAgo) { 0L })
+        )
     }
 
     fun getTodayAppUsageList(context: Context): List<AppUsageInfo> {
@@ -189,33 +284,6 @@ object UsageStatsCalculator {
         }
     }
 
-    fun getWeeklyUsage(context: Context, daysBackOffset: Int = 0): List<DayUsagePoint> {
-        val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-        return (daysBackOffset + 6 downTo daysBackOffset).map { offset ->
-            val (startMs, endMs) = dayRange(daysAgo = offset)
-            val cal = Calendar.getInstance().apply { timeInMillis = startMs }
-            val dayLabel = DAY_NAMES[cal.get(Calendar.DAY_OF_WEEK) - 1]
-            val totalMillis = queryDailyTotals(usm, startMs, endMs).values.sum()
-            DayUsagePoint(dayLabel, TimeMath.millisToFractionalHours(totalMillis))
-        }
-    }
-
-    fun getMonthlyUsage(context: Context, daysBackOffset: Int = 0): List<DayUsagePoint> {
-        val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-        return (daysBackOffset + 29 downTo daysBackOffset).mapIndexed { idx, offset ->
-            val (startMs, endMs) = dayRange(daysAgo = offset)
-            val totalMillis = queryDailyTotals(usm, startMs, endMs).values.sum()
-            DayUsagePoint("${idx + 1}", TimeMath.millisToFractionalHours(totalMillis))
-        }
-    }
-
-    fun getYesterdayUsageHours(context: Context): Float {
-        val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-        val (startMs, endMs) = dayRange(daysAgo = 1)
-        val totalMillis = queryDailyTotals(usm, startMs, endMs).values.sum()
-        return TimeMath.millisToFractionalHours(totalMillis)
-    }
-
     fun getYearlyUsageMillis(context: Context): Long {
         val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
         val now = System.currentTimeMillis()
@@ -232,16 +300,7 @@ object UsageStatsCalculator {
         } catch (_: SecurityException) {
             emptyList()
         }
-        val entries = stats.map { stat ->
-            BucketUsageEntry(
-                packageName = stat.packageName,
-                firstTimeStamp = stat.firstTimeStamp,
-                lastTimeStamp = stat.lastTimeStamp,
-                lastTimeUsed = stat.lastTimeUsed,
-                totalTimeInForeground = stat.totalTimeInForeground
-            )
-        }
-        return aggregateBucketTotals(entries, startCal.timeInMillis, now).values.sum()
+        return prorateBucketTotal(stats.map { it.toBucketEntry() }, startCal.timeInMillis, now)
     }
 
     fun getDayBreakdown(context: Context): DayBreakdown {
@@ -281,7 +340,7 @@ object UsageStatsCalculator {
         val pm = context.packageManager
         val (dayStart, dayEnd) = dayRange(daysAgo = 0)
         val now = minOf(dayEnd, System.currentTimeMillis())
-        val records = queryEventRecords(usm, dayStart - 6 * 3_600_000L, now)
+        val records = queryEventRecords(usm, dayStart - LOOKBACK_MS, now)
         val labelCache = mutableMapOf<String, String>()
         return TimelineBuilder.buildTimeline(
             events = records,
@@ -301,7 +360,7 @@ object UsageStatsCalculator {
         val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
         val (dayStart, dayEnd) = dayRange(daysAgo = daysAgo)
         val now = if (daysAgo == 0) minOf(dayEnd, System.currentTimeMillis()) else dayEnd
-        val records = queryEventRecords(usm, dayStart - 6 * 3_600_000L, now)
+        val records = queryEventRecords(usm, dayStart - LOOKBACK_MS, now)
         return PickupAnalyzer.analyzeDay(
             events = records,
             broadcastUnlocksMs = broadcastUnlocksMs,
@@ -355,8 +414,7 @@ object UsageStatsCalculator {
         endMs: Long
     ): Long {
         if (endMs <= startMs) return 0L
-        val lookbackMs = startMs - 6 * 3_600_000L
-        val records = queryEventRecords(usm, lookbackMs, endMs)
+        val records = queryEventRecords(usm, startMs - LOOKBACK_MS, endMs)
         return computeWindowDuration(records, startMs, endMs)
     }
 
@@ -389,7 +447,8 @@ object UsageStatsCalculator {
                     fgType -> UsageEventRecord.Kind.APP_FOREGROUND
                     bgType -> UsageEventRecord.Kind.APP_BACKGROUND
                     UsageEvents.Event.SCREEN_NON_INTERACTIVE,
-                    UsageEvents.Event.KEYGUARD_SHOWN -> UsageEventRecord.Kind.SCREEN_OFF_OR_LOCKED
+                    UsageEvents.Event.KEYGUARD_SHOWN,
+                    UsageEvents.Event.DEVICE_SHUTDOWN -> UsageEventRecord.Kind.SCREEN_OFF_OR_LOCKED
                     UsageEvents.Event.SCREEN_INTERACTIVE -> UsageEventRecord.Kind.SCREEN_ON_OR_UNLOCKED
                     UsageEvents.Event.KEYGUARD_HIDDEN -> UsageEventRecord.Kind.KEYGUARD_UNLOCKED
                     else -> null

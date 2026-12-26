@@ -12,6 +12,19 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
 
+    <!-- Android 11+ hides other packages by default. Without this, app names and icons
+         fall back to raw package names. Launchable apps are all we need to see. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -40,12 +53,20 @@
             android:name=".PrayerReminderReceiver"
             android:exported="false"/>
 
-        <!-- FIX: BootReceiver — reboot এর পরে service automatically restart হবে -->
+        <receiver
+            android:name=".FocusAlarmReceiver"
+            android:exported="false"/>
+
+        <!-- Restarts monitoring and re-arms alarms after a reboot, app update, time zone
+             change, or exact-alarm grant. System broadcasts reach non-exported receivers. -->
         <receiver
             android:name=".BootReceiver"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                <action android:name="android.intent.action.TIMEZONE_CHANGED"/>
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"/>
             </intent-filter>
         </receiver>
 

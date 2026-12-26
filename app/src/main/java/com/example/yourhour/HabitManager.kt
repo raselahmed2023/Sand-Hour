@@ -72,6 +72,17 @@ internal object HabitStreakLogic {
     }
 
     /**
+     * True only for completion entries of exactly [habitKey]. A plain prefix check would also match
+     * longer keys: "read" would hit "read_quran", and "prayer" would hit every "prayer_Fajr" entry.
+     */
+    fun isDoneEntryOf(entryName: String, habitKey: String): Boolean {
+        val prefix = "habit_${habitKey}_"
+        return entryName.startsWith(prefix) && DATE_REGEX.matches(entryName.removePrefix(prefix))
+    }
+
+    private val DATE_REGEX = Regex("""\d{4}-\d{2}-\d{2}""")
+
+    /**
      * Reverts today's completion back to the prior streak snapshot if unchecked on the same day.
      */
     fun revertDone(raw: String?, today: LocalDate): StreakRecord {
@@ -154,12 +165,11 @@ class HabitManager(private val context: Context) {
     }
 
     suspend fun deleteHabitData(habitName: String) {
-        val donePrefix = "habit_${habitName}_"
         val sKey = streakKey(habitName)
         context.habitDataStore.edit { preferences ->
             val keysToRemove = mutableListOf<Preferences.Key<*>>()
             preferences.asMap().keys.forEach { key ->
-                if (key == sKey || key.name.startsWith(donePrefix)) {
+                if (key == sKey || HabitStreakLogic.isDoneEntryOf(key.name, habitName)) {
                     keysToRemove.add(key)
                 }
             }

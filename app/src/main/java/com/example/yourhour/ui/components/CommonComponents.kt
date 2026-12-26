@@ -878,6 +878,8 @@ fun BedtimeSettingsDialog(
     var startMinute by remember { mutableStateOf(appSettings.bedtimeStartMinute) }
     var endHour by remember { mutableStateOf(appSettings.bedtimeEndHour) }
     var endMinute by remember { mutableStateOf(appSettings.bedtimeEndMinute) }
+    // Equal times make an empty window, so the reminder would never appear
+    val isEmptyWindow = startHour == endHour && startMinute == endMinute
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -956,13 +958,24 @@ fun BedtimeSettingsDialog(
                         ) { Text("+") }
                     }
                 }
+
+                if (enabled && isEmptyWindow) {
+                    Text(
+                        text = "Choose a wake time different from your bedtime.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
         },
         confirmButton = {
-            Button(onClick = {
-                onSave(enabled, startHour, startMinute, endHour, endMinute)
-                onDismiss()
-            }) {
+            Button(
+                enabled = !enabled || !isEmptyWindow,
+                onClick = {
+                    onSave(enabled, startHour, startMinute, endHour, endMinute)
+                    onDismiss()
+                }
+            ) {
                 Text("Save")
             }
         },

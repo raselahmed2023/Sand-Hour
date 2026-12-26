@@ -1,11 +1,7 @@
 package com.example.yourhour
 
-import android.app.AlarmManager
-import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Build
-import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 
@@ -29,7 +25,10 @@ object PrayerReminderScheduler {
             cancelAll(context)
             return
         }
-        val today = LocalDate.now()
+        // The margin skips the prayer whose alarm just fired. Taking the date from the same value keeps
+        // the two together when the margin crosses midnight.
+        val now = LocalDateTime.now().plusSeconds(5)
+        val today = now.toLocalDate()
         val tomorrow = today.plusDays(1)
         val method = PrayerCalculationMethod.fromName(settings.prayerMethodName)
         val todaySched = PrayerTimesCalculator.calculateForDate(
@@ -47,9 +46,8 @@ object PrayerReminderScheduler {
             hanafiAsr = settings.prayerHanafiAsr
         )
 
-        val nowDateTime = LocalDateTime.now()
         val next = PrayerTimesCalculator.findNextPrayer(
-            now = nowDateTime.toLocalTime().plusSeconds(5),
+            now = now.toLocalTime(),
             todaySchedule = todaySched,
             tomorrowSchedule = tomorrowSched
         )
@@ -59,41 +57,14 @@ object PrayerReminderScheduler {
             .toInstant()
             .toEpochMilli()
 
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val intent = Intent(context, PrayerReminderReceiver::class.java).apply {
             putExtra(EXTRA_PRAYER_NAME, next.prayerName)
             putExtra(EXTRA_PRAYER_TIME, next.formattedTime())
         }
-        val pendingIntent = PendingIntent.getBroadcast(
-            context,
-            REQUEST_CODE,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
-        try {
-            if (canExact) {
-                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pendingIntent)
-            } else {
-                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pendingIntent)
-            }
-        } catch (_: SecurityException) {
-            runCatching { alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerMillis, pendingIntent) }
-        } catch (_: RuntimeException) {
-        }
+        AlarmHelper.schedule(context, REQUEST_CODE, intent, triggerMillis)
     }
 
     fun cancelAll(context: Context) {
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val intent = Intent(context, PrayerReminderReceiver::class.java)
-        val pendingIntent = PendingIntent.getBroadcast(
-            context,
-            REQUEST_CODE,
-            intent,
-            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
-        ) ?: return
-        alarmManager.cancel(pendingIntent)
-        pendingIntent.cancel()
+        AlarmHelper.cancel(context, REQUEST_CODE, Intent(context, PrayerReminderReceiver::class.java))
     }
 }

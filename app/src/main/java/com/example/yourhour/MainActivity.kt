@@ -53,7 +53,12 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val viewModel = ViewModelProvider(this)[SandHourViewModel::class.java]
         viewModelRef = viewModel
-        handleIntentAction(intent, viewModel)
+        // Skip a recreated activity and a relaunch from Recents: both replay the original intent, which
+        // would jump tabs or start a focus session again.
+        val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (savedInstanceState == null && !fromHistory) {
+            handleIntentAction(intent, viewModel)
+        }
         setContent {
             SandHourTheme {
                 SandHourApp(viewModel = viewModel)
@@ -76,10 +81,12 @@ class MainActivity : ComponentActivity() {
         }
         val tabName = intent.getStringExtra(WidgetIntentFactory.EXTRA_OPEN_TAB)
         val autoStartFocus = intent.getBooleanExtra(WidgetIntentFactory.EXTRA_AUTO_START_FOCUS, false)
+        val lifeSection = intent.getStringExtra(WidgetIntentFactory.EXTRA_LIFE_SECTION)
         if (tabName != null || autoStartFocus) {
             intent.removeExtra(WidgetIntentFactory.EXTRA_OPEN_TAB)
             intent.removeExtra(WidgetIntentFactory.EXTRA_AUTO_START_FOCUS)
-            viewModel.handleWidgetNavigation(tabName, autoStartFocus)
+            intent.removeExtra(WidgetIntentFactory.EXTRA_LIFE_SECTION)
+            viewModel.handleWidgetNavigation(tabName, autoStartFocus, lifeSection)
         }
     }
 }
@@ -100,6 +107,7 @@ fun SandHourApp(viewModel: SandHourViewModel) {
     val savedGoalHours by viewModel.savedGoalHours.collectAsState()
     val draftGoalHours by viewModel.draftGoalHours.collectAsState()
     val appLimits by viewModel.appLimits.collectAsState()
+    val limitableApps by viewModel.limitableApps.collectAsState()
 
     val customHabits by viewModel.customHabits.collectAsState()
     val habitDoneStates by viewModel.habitDoneStates.collectAsState()
@@ -188,8 +196,10 @@ fun SandHourApp(viewModel: SandHourViewModel) {
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.onAppResumed()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> viewModel.onAppResumed()
+                Lifecycle.Event.ON_STOP -> viewModel.onAppStopped()
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -216,7 +226,7 @@ fun SandHourApp(viewModel: SandHourViewModel) {
     if (!hasUsagePermission) {
         PermissionScreen(
             onGrantPermission = {
-                context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                PermissionUtils.openSettingsSafely(context, Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
             }
         )
         return
@@ -281,7 +291,7 @@ fun SandHourApp(viewModel: SandHourViewModel) {
                     onSaveMood = viewModel::saveTodayMood
                 )
                 AppTab.GOALS -> GoalsScreen(
-                    appUsageList = usageState.appUsageList,
+                    appUsageList = limitableApps,
                     totalUsedMillis = usageState.totalTodayMillis,
                     savedGoalHours = savedGoalHours,
                     draftGoalHours = draftGoalHours,
@@ -352,7 +362,7 @@ fun SandHourApp(viewModel: SandHourViewModel) {
                 val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
                     putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
                 }
-                context.startActivity(intent)
+                PermissionUtils.openSettingsSafely(context, intent)
             },
             onResetAlertFlags = viewModel::resetTodayAlertFlags,
             onDismiss = { showMonitoringDialog = false }
@@ -365,7 +375,7 @@ fun SandHourApp(viewModel: SandHourViewModel) {
                 val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
                     data = Uri.parse("package:${context.packageName}")
                 }
-                context.startActivity(intent)
+                PermissionUtils.openSettingsSafely(context, intent)
             }
         } else {
             null
@@ -392,7 +402,7 @@ fun SandHourApp(viewModel: SandHourViewModel) {
                 csvExportLauncher.launch("sandhour-stats-${LocalDate.now()}.csv")
             },
             onOpenUsageAccess = {
-                context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                PermissionUtils.openSettingsSafely(context, Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
             },
             onOpenExactAlarmSettings = openExactAlarm,
             onRefreshUsage = viewModel::refreshUsageStats,
@@ -420,7 +430,7 @@ fun SandHourApp(viewModel: SandHourViewModel) {
         OverlayPrivacyDialog(
             onOpenOverlaySettings = {
                 showOverlayPrivacyDialog = false
-                context.startActivity(PermissionUtils.createOverlaySettingsIntent(context))
+                PermissionUtils.openSettingsSafely(context, PermissionUtils.createOverlaySettingsIntent(context))
             },
             onContinueWithoutOverlay = {
                 viewModel.setPendingOverlayFeature(null)

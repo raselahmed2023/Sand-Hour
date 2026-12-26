@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
+import com.example.yourhour.widgets.WidgetIntentFactory
 
 object NotificationHelper {
 
@@ -20,6 +21,16 @@ object NotificationHelper {
     const val EXTRA_OPEN_TOMORROW_TOP3 = "open_tomorrow_top3"
 
     private const val PREF_NAME = "notif_shown_prefs"
+
+    /** Tap target for notifications. The request code differs per target so they do not overwrite each other. */
+    fun openTabIntent(context: Context, tab: AppTab, lifeSection: LifeSection? = null): PendingIntent {
+        return PendingIntent.getActivity(
+            context,
+            4000 + tab.ordinal * 10 + (lifeSection?.ordinal ?: 0),
+            WidgetIntentFactory.launchTabIntent(context, tab, lifeSection = lifeSection),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
 
     fun ensureChannel(
         context: Context,
@@ -85,8 +96,8 @@ object NotificationHelper {
         )
     }
 
-    fun sendBedtimeWindDownNotification(context: Context) {
-        if (!PermissionUtils.hasNotificationPermission(context)) return
+    fun sendBedtimeWindDownNotification(context: Context): Boolean {
+        if (!PermissionUtils.hasNotificationPermission(context)) return false
         createBedtimeChannel(context)
 
         val tapIntent = Intent(context, MainActivity::class.java).apply {
@@ -110,6 +121,7 @@ object NotificationHelper {
             .build()
 
         context.getSystemService(NotificationManager::class.java)?.notify(3001, notification)
+        return true
     }
 
     fun sendLimitAlert(
@@ -137,6 +149,7 @@ object NotificationHelper {
             .setContentTitle("Sand Hour App Limit")
             .setContentText(message)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(openTabIntent(context, AppTab.GOALS))
             .setAutoCancel(true)
             .build()
 
@@ -169,6 +182,7 @@ object NotificationHelper {
             .setContentTitle(title)
             .setContentText(text)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(openTabIntent(context, AppTab.FOCUS))
             .setAutoCancel(true)
             .build()
 

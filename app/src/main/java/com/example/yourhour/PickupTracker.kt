@@ -23,7 +23,8 @@ object PickupTracker {
             emptyList()
         }
         val last = existing.lastOrNull()
-        if (last != null && timestampMs - last < 2_000L) {
+        // The lower bound keeps counting if the clock is moved back
+        if (last != null && timestampMs - last in 0L until 2_000L) {
             return
         }
         val updated = (existing + timestampMs).takeLast(2000)

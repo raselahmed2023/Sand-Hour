@@ -64,19 +64,11 @@ fun StatsScreen(
     val warnColor = MaterialTheme.colorScheme.error
     val secondaryAccent = MaterialTheme.colorScheme.secondary
 
-    val weeklyAvg = if (state.weeklyData.isNotEmpty()) {
-        state.weeklyData.map { it.hours }.average().toFloat()
-    } else 0f
-    val prevWeekAvg = if (state.prevWeekData.isNotEmpty()) {
-        state.prevWeekData.map { it.hours }.average().toFloat()
-    } else 0f
+    val weeklyAvg = TimeMath.averageRecordedHours(state.weeklyData.map { it.hours })
+    val prevWeekAvg = TimeMath.averageRecordedHours(state.prevWeekData.map { it.hours })
 
-    val monthlyAvg = if (state.monthlyData.isNotEmpty()) {
-        state.monthlyData.map { it.hours }.average().toFloat()
-    } else 0f
-    val prevMonthAvg = if (state.prevMonthData.isNotEmpty()) {
-        state.prevMonthData.map { it.hours }.average().toFloat()
-    } else 0f
+    val monthlyAvg = TimeMath.averageRecordedHours(state.monthlyData.map { it.hours })
+    val prevMonthAvg = TimeMath.averageRecordedHours(state.prevMonthData.map { it.hours })
 
     val todayHours = TimeMath.millisToFractionalHours(totalTime)
     val yesterdayHours = state.yesterdayHours
