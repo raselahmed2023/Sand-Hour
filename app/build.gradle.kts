@@ -1,9 +1,14 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
+
+// The release key stays outside the repository. Where it is missing (CI, F-Droid, other
+// contributors) the release build is simply left unsigned.
+val signingFile = File(System.getProperty("user.home"), "sandhour-signing/signing.properties")
 
 android {
     namespace = "com.example.yourhour"
@@ -17,8 +22,8 @@ android {
         applicationId = "com.example.yourhour"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -28,8 +33,21 @@ android {
         includeInBundle = false
     }
 
+    signingConfigs {
+        if (signingFile.isFile) {
+            create("release") {
+                val signing = Properties().apply { signingFile.inputStream().use { load(it) } }
+                storeFile = signingFile.resolveSibling(signing.getProperty("storeFile"))
+                storePassword = signing.getProperty("storePassword")
+                keyAlias = signing.getProperty("keyAlias")
+                keyPassword = signing.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

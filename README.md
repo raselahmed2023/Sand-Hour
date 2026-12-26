@@ -35,7 +35,7 @@
 <p>
   <a href="#-why-sand-hour">Why Sand Hour</a> •
   <a href="#-live-ui-preview">Preview</a> •
-  <a href="#-features-v110">Features</a> •
+  <a href="#-features-v111">Features</a> •
   <a href="#%EF%B8%8F-architecture--data-flow">Architecture</a> •
   <a href="#-permissions--privacy">Privacy</a> •
   <a href="#-download--build">Install</a>
@@ -52,7 +52,7 @@ Most digital wellbeing apps either lock you behind harsh nagging walls, push clo
 | Principle | What Sand Hour Does |
 |---|---|
 | **Calm Intention Over Guilt** | Replaces harsh blockers with a 5–10s **"Take a Breath"** ring overlay, a 6-tier **Mindful Balance** level, and screen-time diets you opt into willingly. |
-| **Zero-Cloud Privacy Pledge** | Declares **zero `INTERNET` permission** and includes **zero Play Services, Firebase, or analytics SDKs**. Every number stays on your phone. |
+| **Zero-Cloud Privacy Pledge** | Declares **zero `INTERNET` permission** and includes **zero Play Services, Firebase, or analytics SDKs**. Every number stays on your phone, and Google cloud backup is switched off. |
 | **One Cohesive Daily Rhythm** | Connects screen awareness with **3D Flip Pomodoro Focus**, **100% offline astronomical Prayer Times**, **1-line Mood check-ins**, **Bedtime Wind-Down**, and **Glance Widgets**. |
 | **Own Your Data Forever** | Export or restore everything in a validated **JSON backup** or export your history as **CSV** via Android's Storage Access Framework—no storage permissions needed. |
 
@@ -78,8 +78,10 @@ Most digital wellbeing apps either lock you behind harsh nagging walls, push clo
 
 <img src="docs/assets/sandhour-divider.svg" alt="" width="100%" />
 
-## 🚀 Features (v1.1.0)
+## 🚀 Features (v1.1.1)
 
+> **What's New in v1.1.1:** A signed APK that installs directly, Google cloud backup switched off, prayer times that start from your phone's own time zone, and first-screen help for Android 15's restricted settings.
+>
 > **What's New in v1.1.0:** Daily pickup counter & longest phone-free break, chronological daily timeline, 6-tier Mindful Balance score, Mindful Challenges, opt-in *"Take a Breath"* overlay & draggable Floating Timer Pill, 100% offline Prayer Times & Wakt alerts, 1-line Mood correlation insights, Bedtime Wind-Down Top 3 planner, 3 Jetpack Glance widgets, SAF JSON/CSV backup & export, GitHub Actions CI/CD, and Fastlane/F-Droid metadata.
 
 <details open>
@@ -129,7 +131,7 @@ Most digital wellbeing apps either lock you behind harsh nagging walls, push clo
 <details open>
 <summary><b>🕌 Life — Habits, Offline Prayer Times & Bedtime Planner</b></summary>
 
-- **Offline Auto Prayer Times**: 100% offline astronomical prayer calculation (Karachi, MWL, ISNA, Umm al-Qura, Egyptian) with city presets, manual coordinates, Hanafi/Shafi Asr toggle, Next Prayer countdown, and optional gentle Wakt reminder notifications
+- **Offline Auto Prayer Times**: 100% offline astronomical prayer calculation (Karachi, MWL, ISNA, Umm al-Qura, Egyptian) with city presets (starting from your phone's time zone), manual coordinates, Hanafi/Shafi Asr toggle, Next Prayer countdown, and optional gentle Wakt reminder notifications
 - **Habits & Prayer Tracker**: Daily discipline progress ring, 5 daily prayers, built-in morning routine, customizable daily habits (JSON-backed), and consecutive-day streak tracking with same-day idempotency & undo
 - **To-Do & Bedtime Top 3 Planner**: Task list with 12-hour AM/PM time picker, exact/fallback `AlarmManager` scheduling, reboot rescheduling via `BootReceiver`, and 1-tap Tomorrow's Top 3 planning during Bedtime Wind-Down
 
@@ -173,7 +175,7 @@ UsageStatsCalculator & MindfulInsights  ──▶  VacationNoticeService (Breaks
 | **State & Concurrency** | `SandHourViewModel` (`AndroidViewModel` + `StateFlow`) · Kotlin Coroutines |
 | **Local Persistence** | Jetpack DataStore Preferences (`1.1.2`) + JSON `CustomHabitStore` |
 | **Background & Alarms** | `UsageStatsManager` · `AlarmManager` · `WorkManager` (`2.10.1`) · `WindowManager` |
-| **Testing & Release** | JUnit 4 (`62` unit tests) · Android Lint · R8 Minification & Resource Shrinking |
+| **Testing & Release** | JUnit 4 (`64` unit tests) · Android Lint · R8 Minification & Resource Shrinking |
 
 <details>
 <summary><b>📂 Project Structure</b></summary>
@@ -194,13 +196,14 @@ yourHour/
 │   ├── short_description.txt
 │   ├── full_description.txt
 │   └── changelogs/
-│       └── 2.txt
+│       ├── 2.txt
+│       └── 3.txt
 ├── gradle/
 │   ├── libs.versions.toml
 │   ├── gradle-daemon-jvm.properties
 │   └── wrapper/
 ├── app/
-│   ├── build.gradle.kts                     # versionCode 2, versionName 1.1.0, FOSS dependenciesInfo off
+│   ├── build.gradle.kts                     # versionCode 3, versionName 1.1.1, optional signing, FOSS dependenciesInfo off
 │   ├── proguard-rules.pro
 │   └── src/
 │       ├── main/
@@ -267,14 +270,22 @@ Sand Hour processes all screen-time statistics, unlocks, mood entries, prayer ti
 | `RECEIVE_BOOT_COMPLETED` | Required for persistence | Restores monitoring, pending reminders, prayer Wakt alarms, and widget sync after device reboot |
 | Storage Access Framework (`CreateDocument` / `OpenDocument`) | No permission needed | Lets you pick local JSON/CSV export & restore locations directly without broad storage access |
 
-Transient daily notification deduplication and same-day unlock timestamp files (`notif_shown_prefs.xml`, `goal_alert_prefs.xml`, `pickup_tracker_prefs.xml`) are excluded from Android cloud backup and device transfers.
+Google cloud backup is turned off (`allowBackup="false"`), so nothing is copied to a Google account. To move to another phone, use **Backup All Data (JSON)** and **Restore Backup** in Settings. Some Android 12+ phones can also copy app data straight from the old phone to the new one during setup.
 
 <img src="docs/assets/sandhour-divider.svg" alt="" width="100%" />
 
 ## 📦 Download & Build
 
 ### Download Prebuilt APK
-Grab the latest release APK from the [GitHub Releases](https://github.com/raselahmed2023/Sand-Hour/releases) page.
+There is no account, password, or server to set up. Each phone works only with its own owner's data.
+
+1. On the phone, download `SandHour-v….apk` from the [latest release](https://github.com/raselahmed2023/Sand-Hour/releases/latest) (Android 8.0 or newer).
+2. Open the file. If Android asks, allow your browser or file manager to install apps.
+3. Open Sand Hour, tap **Grant Usage Access**, and switch Sand Hour on.
+   **Android 15 or newer:** if that setting is restricted, go to **Settings → Apps → Sand Hour → More (⋮) → Allow restricted settings**, then try again.
+4. On the **Life** tab, tap the line under the prayer times to set your city.
+
+New versions install over the old one and keep your data. If you are using a copy built from source, save a JSON backup and uninstall that copy first, because Android won't replace an app with one signed by a different key.
 
 ### F-Droid / IzzyOnDroid Readiness
 - **100% FOSS Dependencies:** Uses only Kotlin stdlib, Jetpack Compose, Material 3, DataStore, Jetpack Glance, and WorkManager — zero Google Play Services, Firebase, or crash/analytics SDKs.
@@ -300,6 +311,7 @@ Grab the latest release APK from the [GitHub Releases](https://github.com/rasela
    ```bash
    ./gradlew assembleRelease
    ```
+   Without the maintainer's signing key this APK is unsigned, and phones refuse to install it. To try your own build on a phone, use `./gradlew installDebug`.
 
 <img src="docs/assets/sandhour-divider.svg" alt="" width="100%" />
 
@@ -307,6 +319,7 @@ Grab the latest release APK from the [GitHub Releases](https://github.com/rasela
 
 - [x] **v1.0.0** — Screen time dashboard, 7-day charts, per-app limits, Pomodoro flip clock, habits & to-do alarms
 - [x] **v1.1.0** — Pickups & longest break, daily timeline, 6-tier Mindful Balance, Mindful Challenges, *"Take a Breath"* overlay & Floating Pill, offline Prayer Times, 1-line Mood insights, Bedtime Wind-Down, Glance widgets, SAF JSON/CSV backup & F-Droid metadata
+- [x] **v1.1.1** — Signed APK, cloud backup off, prayer city from the phone's time zone, Android 15 install help
 - [ ] **Future Ideas** — Per-category app grouping, weekly/monthly printable digest, and localized translations (contributions welcome!)
 
 Contributions, bug reports, and translations are welcome:

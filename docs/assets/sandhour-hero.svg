@@ -81,7 +81,7 @@
   <!-- Brand title & version badge -->
   <text x="250" y="96" font-size="44" letter-spacing="-0.5" class="title">Sand Hour</text>
   <rect x="480" y="67" width="70" height="28" rx="14" fill="#4B251B" stroke="#E07A5F" stroke-width="1"/>
-  <text x="515" y="85" text-anchor="middle" fill="#E8C59A" class="pill-text">v1.1.0</text>
+  <text x="515" y="85" text-anchor="middle" fill="#E8C59A" class="pill-text">v1.1.1</text>
 
   <!-- Tagline -->
   <text x="252" y="130" font-size="18" class="quote">"You will never have this day again."</text>

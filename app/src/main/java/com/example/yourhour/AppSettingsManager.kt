@@ -2,6 +2,7 @@ package com.example.yourhour
 
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -10,6 +11,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.util.TimeZone
 
 private val Context.appSettingsDataStore by preferencesDataStore(name = "app_settings")
 
@@ -27,7 +29,9 @@ data class AppSettingsState(
     val bedtimeStartHour: Int = 23,
     val bedtimeStartMinute: Int = 0,
     val bedtimeEndHour: Int = 6,
-    val bedtimeEndMinute: Int = 0
+    val bedtimeEndMinute: Int = 0,
+    /** False while the prayer city is only a guess from the phone's time zone. */
+    val prayerCityChosen: Boolean = true
 )
 
 class AppSettingsManager(private val context: Context) {
@@ -46,24 +50,31 @@ class AppSettingsManager(private val context: Context) {
         val KEY_BEDTIME_START_M = intPreferencesKey("bedtime_start_minute")
         val KEY_BEDTIME_END_H = intPreferencesKey("bedtime_end_hour")
         val KEY_BEDTIME_END_M = intPreferencesKey("bedtime_end_minute")
+
+        /** [timeZoneId] only matters until the owner saves a prayer city: it picks the starting one. */
+        fun fromPreferences(prefs: Preferences, timeZoneId: String): AppSettingsState {
+            val startCity = OfflinePrayerCities.forTimeZone(timeZoneId)
+            return AppSettingsState(
+                mindfulPauseEnabled = prefs[KEY_MINDFUL_PAUSE] ?: false,
+                floatingPillEnabled = prefs[KEY_FLOATING_PILL] ?: false,
+                prayerCityName = prefs[KEY_PRAYER_CITY] ?: startCity.name,
+                prayerLatitude = prefs[KEY_PRAYER_LAT] ?: startCity.latitude,
+                prayerLongitude = prefs[KEY_PRAYER_LON] ?: startCity.longitude,
+                prayerMethodName = prefs[KEY_PRAYER_METHOD] ?: startCity.defaultMethod.name,
+                prayerHanafiAsr = prefs[KEY_PRAYER_HANAFI] ?: startCity.defaultHanafi,
+                prayerRemindersEnabled = prefs[KEY_PRAYER_REMINDERS] ?: false,
+                bedtimeEnabled = prefs[KEY_BEDTIME_ENABLED] ?: false,
+                bedtimeStartHour = (prefs[KEY_BEDTIME_START_H] ?: 23).coerceIn(0, 23),
+                bedtimeStartMinute = (prefs[KEY_BEDTIME_START_M] ?: 0).coerceIn(0, 59),
+                bedtimeEndHour = (prefs[KEY_BEDTIME_END_H] ?: 6).coerceIn(0, 23),
+                bedtimeEndMinute = (prefs[KEY_BEDTIME_END_M] ?: 0).coerceIn(0, 59),
+                prayerCityChosen = KEY_PRAYER_CITY in prefs
+            )
+        }
     }
 
     val settingsFlow: Flow<AppSettingsState> = context.appSettingsDataStore.data.map { prefs ->
-        AppSettingsState(
-            mindfulPauseEnabled = prefs[KEY_MINDFUL_PAUSE] ?: false,
-            floatingPillEnabled = prefs[KEY_FLOATING_PILL] ?: false,
-            prayerCityName = prefs[KEY_PRAYER_CITY] ?: "Dhaka",
-            prayerLatitude = prefs[KEY_PRAYER_LAT] ?: 23.8103,
-            prayerLongitude = prefs[KEY_PRAYER_LON] ?: 90.4125,
-            prayerMethodName = prefs[KEY_PRAYER_METHOD] ?: "KARACHI",
-            prayerHanafiAsr = prefs[KEY_PRAYER_HANAFI] ?: true,
-            prayerRemindersEnabled = prefs[KEY_PRAYER_REMINDERS] ?: false,
-            bedtimeEnabled = prefs[KEY_BEDTIME_ENABLED] ?: false,
-            bedtimeStartHour = (prefs[KEY_BEDTIME_START_H] ?: 23).coerceIn(0, 23),
-            bedtimeStartMinute = (prefs[KEY_BEDTIME_START_M] ?: 0).coerceIn(0, 59),
-            bedtimeEndHour = (prefs[KEY_BEDTIME_END_H] ?: 6).coerceIn(0, 23),
-            bedtimeEndMinute = (prefs[KEY_BEDTIME_END_M] ?: 0).coerceIn(0, 59)
-        )
+        fromPreferences(prefs, TimeZone.getDefault().id)
     }
 
     suspend fun getSnapshot(): AppSettingsState = settingsFlow.first()

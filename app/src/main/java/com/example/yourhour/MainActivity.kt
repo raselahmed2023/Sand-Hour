@@ -227,6 +227,9 @@ fun SandHourApp(viewModel: SandHourViewModel) {
         PermissionScreen(
             onGrantPermission = {
                 PermissionUtils.openSettingsSafely(context, Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+            },
+            onOpenAppInfo = {
+                PermissionUtils.openSettingsSafely(context, PermissionUtils.createAppInfoIntent(context))
             }
         )
         return

@@ -43,13 +43,16 @@ object PermissionUtils {
         )
     }
 
-    /** Some devices lack individual settings screens; fall back to this app's own settings page. */
-    fun openSettingsSafely(context: Context, intent: Intent) {
-        val appDetails = Intent(
+    fun createAppInfoIntent(context: Context): Intent {
+        return Intent(
             Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
             Uri.parse("package:${context.packageName}")
         )
-        for (candidate in listOf(intent, appDetails)) {
+    }
+
+    /** Some devices lack individual settings screens; fall back to this app's own settings page. */
+    fun openSettingsSafely(context: Context, intent: Intent) {
+        for (candidate in listOf(intent, createAppInfoIntent(context))) {
             try {
                 context.startActivity(candidate)
                 return

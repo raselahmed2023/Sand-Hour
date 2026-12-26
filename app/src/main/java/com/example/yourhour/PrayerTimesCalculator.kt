@@ -63,6 +63,12 @@ object OfflinePrayerCities {
         PrayerCityPreset("Toronto", 43.6532, -79.3832, PrayerCalculationMethod.ISNA, false),
         PrayerCityPreset("Sydney", -33.8688, 151.2093, PrayerCalculationMethod.MWL, false)
     )
+
+    /** Starting city until the owner picks one: the preset their time zone is named after, else the first. */
+    fun forTimeZone(timeZoneId: String): PrayerCityPreset {
+        val zoneCity = timeZoneId.substringAfterLast('/').replace('_', ' ')
+        return presets.firstOrNull { it.name == zoneCity } ?: presets.first()
+    }
 }
 
 data class DailyPrayerSchedule(

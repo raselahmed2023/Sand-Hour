@@ -1,0 +1,5 @@
+v1.1.1:
+- The APK is now signed, so phones with Android 8.0 or newer can install it.
+- Google cloud backup is off: your data stays on your phone. To change phones, use Backup All Data in Settings.
+- Prayer times start from your phone's time zone instead of always Dhaka, and the app asks you to set your city.
+- New help on the first screen for Android 15 and newer, which blocks Usage Access for downloaded apps at first.

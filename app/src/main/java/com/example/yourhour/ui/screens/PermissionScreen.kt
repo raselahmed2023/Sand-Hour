@@ -1,11 +1,15 @@
 package com.example.yourhour.ui.screens
 
+import android.os.Build
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -17,7 +21,7 @@ import androidx.compose.ui.unit.sp
 import com.example.yourhour.R
 
 @Composable
-fun PermissionScreen(onGrantPermission: () -> Unit) {
+fun PermissionScreen(onGrantPermission: () -> Unit, onOpenAppInfo: () -> Unit) {
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background
@@ -25,6 +29,7 @@ fun PermissionScreen(onGrantPermission: () -> Unit) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
@@ -58,6 +63,21 @@ fun PermissionScreen(onGrantPermission: () -> Unit) {
                     fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold
                 )
+            }
+            // Android 15+ blocks Usage Access for apps installed from a downloaded APK until
+            // the owner allows restricted settings on the app's own info page
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                Spacer(modifier = Modifier.height(24.dp))
+                Text(
+                    text = stringResource(R.string.permission_restricted_hint),
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
+                TextButton(onClick = onOpenAppInfo) {
+                    Text(stringResource(R.string.permission_open_app_info))
+                }
             }
         }
     }

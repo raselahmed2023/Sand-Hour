@@ -12,6 +12,8 @@
     <string name="permission_title">Welcome to Sand Hour</string>
     <string name="permission_description">Grant Usage Access in Android Settings to track your daily screen time, enforce app limits, and build mindful habits.</string>
     <string name="permission_cta">Grant Usage Access</string>
+    <string name="permission_restricted_hint">Does Android say this setting is restricted? Open App info, tap More (⋮), choose \"Allow restricted settings\", then come back and try again.</string>
+    <string name="permission_open_app_info">Open App info</string>
 
     <string name="home_today_label">TODAY\'S SCREEN TIME</string>
     <string name="home_top_apps">Top Apps Today</string>

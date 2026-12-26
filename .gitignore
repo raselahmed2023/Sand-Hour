@@ -2,6 +2,11 @@
 .gradle
 .kotlin
 local.properties
+# Signing keys and their passwords never belong in the repository
+*.jks
+*.keystore
+*.p12
+signing.properties
 /.idea/caches
 /.idea/libraries
 /.idea/modules.xml

@@ -261,7 +261,11 @@ fun HabitsContent(
                                 )
                                 val madhab = if (prayerUiState.hanafiAsr) "Hanafi" else "Shafi"
                                 Text(
-                                    text = "${prayerUiState.cityName} · ${prayerUiState.methodName} · $madhab",
+                                    text = if (prayerUiState.cityChosen) {
+                                        "${prayerUiState.cityName} · ${prayerUiState.methodName} · $madhab"
+                                    } else {
+                                        "Times for ${prayerUiState.cityName} · tap to set your city"
+                                    },
                                     fontSize = 10.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

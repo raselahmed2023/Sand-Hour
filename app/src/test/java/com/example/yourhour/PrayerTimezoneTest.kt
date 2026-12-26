@@ -1,10 +1,14 @@
 package com.example.yourhour
 
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.preferencesOf
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneId
 
 class PrayerTimezoneTest {
 
@@ -93,5 +97,55 @@ class PrayerTimezoneTest {
         assertEquals("Dhuhr", late.prayerName)
         assertTrue(late.isTomorrow)
         assertEquals(118L, late.minutesRemaining)
+    }
+
+    @Test
+    fun `a new install starts from the preset city of its own time zone`() {
+        mapOf(
+            "Asia/Dhaka" to "Dhaka",
+            "Asia/Karachi" to "Karachi",
+            "Asia/Riyadh" to "Riyadh",
+            "Asia/Dubai" to "Dubai",
+            "Asia/Kuala_Lumpur" to "Kuala Lumpur",
+            "Asia/Jakarta" to "Jakarta",
+            "Europe/Istanbul" to "Istanbul",
+            "Europe/London" to "London",
+            "Africa/Cairo" to "Cairo",
+            "America/New_York" to "New York",
+            "America/Toronto" to "Toronto",
+            "Australia/Sydney" to "Sydney"
+        ).forEach { (zone, city) ->
+            val settings = AppSettingsManager.fromPreferences(emptyPreferences(), ZoneId.of(zone).id)
+            val preset = OfflinePrayerCities.presets.single { it.name == city }
+            assertEquals(zone, city, settings.prayerCityName)
+            assertEquals(zone, preset.latitude, settings.prayerLatitude, 0.0)
+            assertEquals(zone, preset.longitude, settings.prayerLongitude, 0.0)
+            assertEquals(zone, preset.defaultMethod.name, settings.prayerMethodName)
+            assertEquals(zone, preset.defaultHanafi, settings.prayerHanafiAsr)
+            assertFalse(zone, settings.prayerCityChosen)
+        }
+
+        // No preset shares these zones, so the app keeps Dhaka and asks for a city
+        listOf("Asia/Kolkata", "Africa/Lagos", "UTC").forEach { zone ->
+            val settings = AppSettingsManager.fromPreferences(emptyPreferences(), zone)
+            assertEquals(zone, "Dhaka", settings.prayerCityName)
+            assertFalse(zone, settings.prayerCityChosen)
+        }
+    }
+
+    @Test
+    fun `a saved city stays put when the owner travels`() {
+        val saved = preferencesOf(
+            AppSettingsManager.KEY_PRAYER_CITY to "Makkah",
+            AppSettingsManager.KEY_PRAYER_LAT to 21.3891,
+            AppSettingsManager.KEY_PRAYER_LON to 39.8579,
+            AppSettingsManager.KEY_PRAYER_METHOD to "UMM_AL_QURA",
+            AppSettingsManager.KEY_PRAYER_HANAFI to false
+        )
+        val settings = AppSettingsManager.fromPreferences(saved, "Europe/London")
+        assertEquals("Makkah", settings.prayerCityName)
+        assertEquals(21.3891, settings.prayerLatitude, 0.0)
+        assertEquals("UMM_AL_QURA", settings.prayerMethodName)
+        assertTrue(settings.prayerCityChosen)
     }
 }

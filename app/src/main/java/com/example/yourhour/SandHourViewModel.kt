@@ -117,6 +117,7 @@ data class PrayerUiState(
     val schedule: DailyPrayerSchedule? = null,
     val nextPrayer: NextPrayerInfo? = null,
     val cityName: String = "Dhaka",
+    val cityChosen: Boolean = true,
     val methodName: String = "KARACHI",
     val hanafiAsr: Boolean = true,
     val remindersEnabled: Boolean = false
@@ -240,6 +241,7 @@ class SandHourViewModel(application: Application) : AndroidViewModel(application
             schedule = todaySched,
             nextPrayer = next,
             cityName = settings.prayerCityName,
+            cityChosen = settings.prayerCityChosen,
             methodName = method.displayName,
             hanafiAsr = settings.prayerHanafiAsr,
             remindersEnabled = settings.prayerRemindersEnabled
