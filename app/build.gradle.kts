@@ -19,11 +19,12 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.example.yourhour"
+        // Permanent once uploaded to Google Play, which refuses com.example IDs
+        applicationId = "io.github.raselahmed2023.sandhour"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.1.1"
+        versionCode = 4
+        versionName = "1.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

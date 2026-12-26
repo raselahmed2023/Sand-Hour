@@ -1,0 +1,3 @@
+v1.2.0:
+- New app ID, ready for Google Play. Android treats it as a separate app, so it installs next to v1.1.1 or older instead of updating it.
+- To keep your data: in the old app, open Settings and tap Backup All Data. In the new app, allow Usage Access, open Settings and tap Restore Backup. Then uninstall the old app.

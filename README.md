@@ -35,7 +35,7 @@
 <p>
   <a href="#-why-sand-hour">Why Sand Hour</a> •
   <a href="#-live-ui-preview">Preview</a> •
-  <a href="#-features-v111">Features</a> •
+  <a href="#-features-v120">Features</a> •
   <a href="#%EF%B8%8F-architecture--data-flow">Architecture</a> •
   <a href="#-permissions--privacy">Privacy</a> •
   <a href="#-download--build">Install</a>
@@ -78,8 +78,10 @@ Most digital wellbeing apps either lock you behind harsh nagging walls, push clo
 
 <img src="docs/assets/sandhour-divider.svg" alt="" width="100%" />
 
-## 🚀 Features (v1.1.1)
+## 🚀 Features (v1.2.0)
 
+> **What's New in v1.2.0:** A new app ID, `io.github.raselahmed2023.sandhour`, ready for Google Play. It installs as a separate app, so [bring your data over](#-download--build) from v1.1.1 or older.
+>
 > **What's New in v1.1.1:** A signed APK that installs directly, Google cloud backup switched off, prayer times that start from your phone's own time zone, and first-screen help for Android 15's restricted settings.
 >
 > **What's New in v1.1.0:** Daily pickup counter & longest phone-free break, chronological daily timeline, 6-tier Mindful Balance score, Mindful Challenges, opt-in *"Take a Breath"* overlay & draggable Floating Timer Pill, 100% offline Prayer Times & Wakt alerts, 1-line Mood correlation insights, Bedtime Wind-Down Top 3 planner, 3 Jetpack Glance widgets, SAF JSON/CSV backup & export, GitHub Actions CI/CD, and Fastlane/F-Droid metadata.
@@ -197,13 +199,14 @@ yourHour/
 │   ├── full_description.txt
 │   └── changelogs/
 │       ├── 2.txt
-│       └── 3.txt
+│       ├── 3.txt
+│       └── 4.txt
 ├── gradle/
 │   ├── libs.versions.toml
 │   ├── gradle-daemon-jvm.properties
 │   └── wrapper/
 ├── app/
-│   ├── build.gradle.kts                     # versionCode 3, versionName 1.1.1, optional signing, FOSS dependenciesInfo off
+│   ├── build.gradle.kts                     # versionCode 4, versionName 1.2.0, optional signing, FOSS dependenciesInfo off
 │   ├── proguard-rules.pro
 │   └── src/
 │       ├── main/
@@ -287,6 +290,12 @@ There is no account, password, or server to set up. Each phone works only with i
 
 New versions install over the old one and keep your data. If you are using a copy built from source, save a JSON backup and uninstall that copy first, because Android won't replace an app with one signed by a different key.
 
+**Coming from v1.1.1 or older?** Since v1.2.0 the app has a new ID for Google Play, so Android installs it as a separate app. To keep your data:
+
+1. In the old app, open Settings and tap **Backup All Data (JSON)**.
+2. In the new app, allow Usage Access, open Settings and tap **Restore Backup (JSON)**.
+3. Uninstall the old app, so you don't get every reminder twice.
+
 ### F-Droid / IzzyOnDroid Readiness
 - **100% FOSS Dependencies:** Uses only Kotlin stdlib, Jetpack Compose, Material 3, DataStore, Jetpack Glance, and WorkManager — zero Google Play Services, Firebase, or crash/analytics SDKs.
 - **Reproducible Packaging:** `dependenciesInfo` is disabled (`includeInApk = false`, `includeInBundle = false`) in `app/build.gradle.kts`.
@@ -320,6 +329,7 @@ New versions install over the old one and keep your data. If you are using a cop
 - [x] **v1.0.0** — Screen time dashboard, 7-day charts, per-app limits, Pomodoro flip clock, habits & to-do alarms
 - [x] **v1.1.0** — Pickups & longest break, daily timeline, 6-tier Mindful Balance, Mindful Challenges, *"Take a Breath"* overlay & Floating Pill, offline Prayer Times, 1-line Mood insights, Bedtime Wind-Down, Glance widgets, SAF JSON/CSV backup & F-Droid metadata
 - [x] **v1.1.1** — Signed APK, cloud backup off, prayer city from the phone's time zone, Android 15 install help
+- [x] **v1.2.0** — New app ID, ready for Google Play
 - [ ] **Future Ideas** — Per-category app grouping, weekly/monthly printable digest, and localized translations (contributions welcome!)
 
 Contributions, bug reports, and translations are welcome:
